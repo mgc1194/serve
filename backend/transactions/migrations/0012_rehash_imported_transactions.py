@@ -1,10 +1,10 @@
 """
 Move imported transactions to the occurrence-based dedupe hash.
 
-The old hash covered every CSV column, so when SoFi started exporting a
-different Type for existing transactions they were imported a second time.
-The new hash (banking/handlers/base.py) covers only the date, amount,
-description, and an occurrence number.
+The old hash covered every CSV column, so when SoFi reworded the Type and
+Description of existing transactions they were imported a second time. The new
+hash (banking/handlers/base.py) covers only the date, amount, description
+(for SoFi, the running balance), and an occurrence number.
 
 SoFi duplicates must be removed before rehashing, or they would be numbered as
 genuine repeat purchases. Deliberately irreversible: neither the removed
@@ -19,7 +19,7 @@ import hashlib
 import json
 import logging
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import migrations
@@ -28,6 +28,9 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 500
+
+# Rows of one import are created together; a longer pause means another import.
+IMPORT_GAP = timedelta(seconds=60)
 
 SOFI_KEYS = ('sofi-checking', 'sofi-savings')
 
@@ -89,9 +92,21 @@ def get_imported_fields(transaction, raw, handler_key):
     return date, amount, concept
 
 
+def get_sofi_balance(raw, handler_key):
+    if handler_key not in SOFI_KEYS:
+        return None
+    try:
+        balance = Decimal(raw['Current balance'])
+    except (KeyError, TypeError, InvalidOperation):
+        return None
+    return balance.quantize(Decimal('0.01')) + 0 if balance.is_finite() else None
+
+
 def get_identity(transaction, raw, handler_key):
     date, amount, concept = get_imported_fields(transaction, raw, handler_key)
-    return date.isoformat(), str(amount), ' '.join(str(concept).split())
+    balance = get_sofi_balance(raw, handler_key)
+    detail = ' '.join(str(concept).split()) if balance is None else f'balance:{balance}'
+    return date.isoformat(), str(amount), detail
 
 
 def generate_hash(identity, occurrence):
@@ -101,8 +116,8 @@ def generate_hash(identity, occurrence):
 def merge_user_edits(original, duplicate, handler_key):
     """Copy edits made only on the duplicate; the original wins conflicts.
 
-    Date, amount and concept count as edited when they differ from the imported
-    values, which both rows share because their raw data matches.
+    Date, amount and concept count as edited when they differ from the values
+    that row was imported with.
     """
     changed = False
     if original.label_id is None and duplicate.label_id is not None:
@@ -115,26 +130,35 @@ def merge_user_edits(original, duplicate, handler_key):
         original.exclude_from_summary = True
         changed = True
 
-    imported_values = get_imported_fields(original, load_raw(original), handler_key)
-    for field, imported in zip(('date', 'amount', 'concept'), imported_values, strict=True):
-        edited = getattr(duplicate, field)
-        if getattr(original, field) == imported and edited != imported:
-            setattr(original, field, edited)
+    for field, original_import, duplicate_import in zip(
+        ('date', 'amount', 'concept'),
+        get_imported_fields(original, load_raw(original), handler_key),
+        get_imported_fields(duplicate, load_raw(duplicate), handler_key),
+        strict=True,
+    ):
+        value = getattr(duplicate, field)
+        if getattr(original, field) == original_import and value != duplicate_import:
+            setattr(original, field, value)
             changed = True
     return changed
 
 
 def remove_sofi_duplicates(apps, schema_editor):
-    """Remove SoFi re-imports that differ from the original only in Type.
+    """Remove SoFi transactions that a later import added a second time.
 
-    The running balance must match too, which is what separates a re-import
-    from a second identical purchase. Rows without one are left alone.
+    SoFi reworded types and descriptions, so re-imports are recognized by date,
+    amount and running balance. Transactions within one import can share all
+    three (e.g. moving money out, back, and out again), so they are numbered
+    per import and only matched with the same number in an earlier one. Rows
+    without a balance are left alone.
     """
     Transaction = apps.get_model('transactions', 'Transaction')
 
     originals = {}
     changed = {}
     duplicate_ids = []
+    last_imported_at = {}
+    seen = defaultdict(Counter)  # Occurrences within each account's current import.
     transactions = (
         Transaction.objects.filter(
             source='import', account__account_type__handler_key__in=SOFI_KEYS
@@ -143,16 +167,23 @@ def remove_sofi_duplicates(apps, schema_editor):
         .order_by('id')
     )
     for transaction in transactions:
+        account_id = transaction.account_id
+        previous = last_imported_at.get(account_id)
+        if previous is None or transaction.imported_at - previous > IMPORT_GAP:
+            seen[account_id].clear()
+        last_imported_at[account_id] = transaction.imported_at
+
         raw = load_raw(transaction)
-        if 'Type' not in raw or raw.get('Current balance', 'nan') == 'nan':
+        handler_key = transaction.account.account_type.handler_key
+        if get_sofi_balance(raw, handler_key) is None:
             continue
-        del raw['Type']
-        key = (transaction.account_id, json.dumps(raw, sort_keys=True))
+        identity = get_identity(transaction, raw, handler_key)
+        seen[account_id][identity] += 1
+        key = (account_id, identity, seen[account_id][identity])
         original = originals.setdefault(key, transaction)
         if original is transaction:
             continue
         duplicate_ids.append(transaction.id)
-        handler_key = transaction.account.account_type.handler_key
         if merge_user_edits(original, transaction, handler_key):
             original.updated_at = timezone.now()
             changed[original.id] = original

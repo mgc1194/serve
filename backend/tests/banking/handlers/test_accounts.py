@@ -26,7 +26,7 @@ from banking.handlers.accounts import (
 
 
 class TestSoFiSavingsHandler:
-    CSV = 'Date,Description,Amount\n2026-01-15,VENMO PAYMENT,-180.00\n'
+    CSV = 'Date,Description,Amount,Current balance\n2026-01-15,VENMO PAYMENT,-180.00,20.00\n'
 
     @pytest.fixture
     def subject(self, mocker):
@@ -53,7 +53,7 @@ class TestSoFiSavingsHandler:
 
 
 class TestSoFiCheckingHandler:
-    CSV = 'Date,Description,Amount\n2026-02-01,DIRECT DEPOSIT,2500.00\n'
+    CSV = 'Date,Description,Amount,Current balance\n2026-02-01,DIRECT DEPOSIT,2500.00,2520.00\n'
 
     @pytest.fixture
     def subject(self, mocker):

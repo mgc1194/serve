@@ -35,6 +35,9 @@ from .base import BaseHandler
 
 # ── SoFi ──────────────────────────────────────────────────────────────────────
 
+# SoFi has renamed types and reworded descriptions of existing transactions
+# between exports, but their running balance stays the same.
+
 
 class SoFiSavingsHandler(BaseHandler):
     account = 'SoFi Savings'
@@ -42,6 +45,7 @@ class SoFiSavingsHandler(BaseHandler):
     col_date = 'Date'
     col_concept = 'Description'
     col_amount = 'Amount'
+    col_balance = 'Current balance'
 
 
 class SoFiCheckingHandler(BaseHandler):
@@ -50,6 +54,7 @@ class SoFiCheckingHandler(BaseHandler):
     col_date = 'Date'
     col_concept = 'Description'
     col_amount = 'Amount'
+    col_balance = 'Current balance'
 
 
 # ── Capital One ───────────────────────────────────────────────────────────────

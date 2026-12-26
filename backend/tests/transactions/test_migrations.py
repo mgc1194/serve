@@ -7,12 +7,13 @@ tests/budgets/test_migrations.py.
 
 import importlib
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
 
 import pytest
 from django.apps import apps as real_apps
+from django.utils import timezone
 
 from banking.handlers.accounts import ACCOUNT_HANDLERS
 from banking.models import AccountType
@@ -70,10 +71,18 @@ def import_csv(account, csv):
     return upsert_transactions(df, account)
 
 
-def make_sofi_row(account, type_='Direct Deposit', balance='1000.0', **kwargs):
+def make_sofi_row(
+    account,
+    type_='Direct Deposit',
+    balance='1000.0',
+    description='PAYROLL',
+    days_later=0,
+    **kwargs,
+):
+    """Create an imported row; days_later says when it was imported."""
     raw = {
         'Date': '2026-01-15',
-        'Description': 'PAYROLL',
+        'Description': description,
         'Type': type_,
         'Amount': '500.0',
         'Current balance': balance,
@@ -81,13 +90,19 @@ def make_sofi_row(account, type_='Direct Deposit', balance='1000.0', **kwargs):
     }
     defaults = {
         'date': '2026-01-15',
-        'concept': 'PAYROLL',
+        'concept': description,
         'amount': '500.00',
         'raw_data': json.dumps(raw),
         'source': 'import',
         'label': None,
     }
-    return TransactionFactory(account=account, **{**defaults, **kwargs})
+    transaction = TransactionFactory(account=account, **{**defaults, **kwargs})
+    # imported_at is auto_now_add, so it can only be set with an update.
+    Transaction.objects.filter(id=transaction.id).update(
+        imported_at=timezone.now() + timedelta(days=days_later)
+    )
+    transaction.refresh_from_db()
+    return transaction
 
 
 @pytest.fixture
@@ -131,11 +146,18 @@ class TestRehashImportedTransactions:
         assert import_csv(account, EXPORTS['wf-savings'])['inserted'] == 0
 
     @pytest.mark.parametrize('raw_data', [None, '{}', 'not json', '[]'])
-    def test_falls_back_to_stored_fields_without_usable_raw_data(self, sofi, raw_data):
-        make_sofi_row(sofi, raw_data=raw_data)
+    def test_falls_back_to_stored_fields_without_usable_raw_data(self, raw_data):
+        account = make_account('chase')
+        TransactionFactory(
+            account=account,
+            source='import',
+            date='2026-01-15',
+            concept='SHOP',
+            amount='-67.89',
+            raw_data=raw_data,
+        )
         run_migration()
-        csv = SOFI_HEADER + '2026-01-15,PAYROLL,ACH,500.00,1000.00,Posted\n'
-        assert import_csv(sofi, csv)['inserted'] == 0
+        assert import_csv(account, EXPORTS['chase'])['inserted'] == 0
 
     def test_leaves_manual_transactions_alone(self, sofi):
         manual = TransactionFactory(account=sofi, source='manual')
@@ -160,32 +182,73 @@ class TestRehashImportedTransactions:
 class TestRemoveSofiDuplicates:
     def test_keeps_only_the_original(self, sofi):
         original = make_sofi_row(sofi)
-        make_sofi_row(sofi, type_='ACH')
+        make_sofi_row(sofi, type_='ACH', days_later=30)
         run_migration()
         assert list(Transaction.objects.values_list('id', flat=True)) == [original.id]
 
     def test_keeps_identical_purchases_with_different_balances(self, sofi):
         make_sofi_row(sofi)
-        make_sofi_row(sofi, type_='ACH', balance='1500.0')
+        make_sofi_row(sofi, type_='ACH', days_later=30, balance='1500.0')
         run_migration()
         assert Transaction.objects.count() == 2
 
     def test_keeps_rows_without_a_balance(self, sofi):
         make_sofi_row(sofi, balance='nan')
-        make_sofi_row(sofi, type_='ACH', balance='nan')
+        make_sofi_row(sofi, type_='ACH', days_later=30, balance='nan')
         run_migration()
         assert Transaction.objects.count() == 2
 
+    @pytest.mark.parametrize(
+        ('old', 'new'),
+        [
+            ('Miscellaneous Debit', 'To House Vault'),
+            ('To Checking - 1234', 'To Joint Checking • 1234'),
+        ],
+    )
+    def test_removes_reimports_with_a_reworded_description(self, sofi, old, new):
+        original = make_sofi_row(sofi, description=old)
+        make_sofi_row(sofi, type_='INTERNAL_TRANSFER', description=new, days_later=30)
+        run_migration()
+
+        kept = Transaction.objects.get()
+        assert kept.id == original.id
+        # The new wording is not a user edit, so it isn't carried over.
+        assert kept.concept == old
+
+    def test_matches_same_amount_transfers_by_balance(self, sofi):
+        originals = [
+            make_sofi_row(sofi, description='Miscellaneous Debit', balance=balance)
+            for balance in ('90.0', '80.0', '70.0')
+        ]
+        for vault, balance in (('House', '90.0'), ('Car', '80.0'), ('Travel', '70.0')):
+            make_sofi_row(sofi, description=f'To {vault} Vault', balance=balance, days_later=30)
+        run_migration()
+        assert set(Transaction.objects.values_list('id', flat=True)) == {o.id for o in originals}
+
+    def test_keeps_transactions_sharing_a_balance_within_one_import(self, sofi):
+        """Moving money out, back, and out again returns to the same balance."""
+        make_sofi_row(sofi, description='To House Vault')
+        make_sofi_row(sofi, description='To Car Vault')
+        run_migration()
+        assert Transaction.objects.count() == 2
+
+    def test_removes_only_the_reimport_when_transactions_share_a_balance(self, sofi):
+        originals = [make_sofi_row(sofi, description=f'Old {n}') for n in range(2)]
+        for n in range(2):
+            make_sofi_row(sofi, description=f'New {n}', days_later=30)
+        run_migration()
+        assert set(Transaction.objects.values_list('id', flat=True)) == {o.id for o in originals}
+
     def test_does_not_match_across_accounts(self, sofi):
         make_sofi_row(sofi)
-        make_sofi_row(make_account('sofi-savings'), type_='ACH')
+        make_sofi_row(make_account('sofi-savings'), type_='ACH', days_later=30)
         run_migration()
         assert Transaction.objects.count() == 2
 
     def test_ignores_other_banks(self):
         chase = make_account('chase')
         make_sofi_row(chase)
-        make_sofi_row(chase, type_='ACH')
+        make_sofi_row(chase, type_='ACH', days_later=30)
         run_migration()
         assert Transaction.objects.count() == 2
 
@@ -195,6 +258,7 @@ class TestRemoveSofiDuplicates:
         make_sofi_row(
             sofi,
             type_='ACH',
+            days_later=30,
             label=label,
             additional_labels='work',
             exclude_from_summary=True,
@@ -220,6 +284,7 @@ class TestRemoveSofiDuplicates:
         make_sofi_row(
             sofi,
             type_='ACH',
+            days_later=30,
             label=LabelFactory(household=sofi.household),
             concept='Other',
             date='2026-01-16',
@@ -235,7 +300,7 @@ class TestRemoveSofiDuplicates:
 
     def test_keeps_edits_on_the_original_when_the_duplicate_is_untouched(self, sofi):
         original = make_sofi_row(sofi, concept='Mine', date='2026-01-14', amount='400.00')
-        make_sofi_row(sofi, type_='ACH')
+        make_sofi_row(sofi, type_='ACH', days_later=30)
         run_migration()
 
         kept = Transaction.objects.get()
@@ -249,6 +314,15 @@ class TestRemoveSofiDuplicates:
 
 def test_cannot_be_rolled_back():
     assert not any(operation.reversible for operation in migration.Migration.operations)
+
+
+@pytest.mark.django_db
+def test_sofi_rewording_after_the_migration_does_not_reimport(sofi):
+    old = '2026-10-22,To Checking - 1234,WITHDRAWAL,-10.00,500.0,Posted\n'
+    new = '2026-10-22,To Joint Checking,INTERNAL_TRANSFER,-10.00,500.00,Posted\n'
+    import_csv(sofi, SOFI_HEADER + old)
+    run_migration()
+    assert import_csv(sofi, SOFI_HEADER + new)['inserted'] == 0
 
 
 @pytest.mark.django_db
