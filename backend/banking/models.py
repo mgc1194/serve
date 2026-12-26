@@ -49,6 +49,7 @@ class AccountType(models.Model):
         (HandlerKeys.DISCOVER, 'Discover Card'),
         (HandlerKeys.AMEX_DELTA, 'Delta SkyMiles Card'),
         (HandlerKeys.CITI_COSTCO, 'Costco Anywhere Visa Card'),
+        (HandlerKeys.FNBO_AMTRAK, 'Amtrak Card'),
     ]
 
     name = models.CharField(max_length=255)

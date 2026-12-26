@@ -16,6 +16,7 @@ from banking.handlers.accounts import (
     ChaseHandler,
     CitiCostcoHandler,
     DiscoverHandler,
+    FNBOAmtrakHandler,
     SoFiCheckingHandler,
     SoFiSavingsHandler,
     WellsFargoCheckingHandler,
@@ -551,3 +552,48 @@ class TestWellsFargoSavingsHandler:
 
     def test_concept(self, subject):
         assert subject['Concept'].iloc[0] == 'TRANSFER IN'
+
+
+# ── FNBO Amtrak ───────────────────────────────────────────────────────────────
+
+
+class TestFNBOAmtrakHandler:
+    PURCHASE = '2026-01-15,-17.80,SQ *CORNER CAFE          Springfield  VA USA                \n'
+    FEE = '2026-01-16,-99.00,ANNUAL MEMBERSHIP FEE                                       \n'
+
+    def _process(self, csv):
+        return FNBOAmtrakHandler().process(BytesIO(csv.encode('latin1')))
+
+    @pytest.fixture
+    def subject(self):
+        return self._process(self.PURCHASE + self.FEE)
+
+    def test_reads_the_first_row_as_a_transaction(self, subject):
+        assert len(subject) == 2
+
+    def test_account_name(self, subject):
+        assert subject['Account'].iloc[0] == 'Amtrak Card'
+
+    def test_charge_amount_is_negative(self, subject):
+        assert subject['Amount'].iloc[0] == pytest.approx(-17.80)
+
+    def test_credit_amount_is_positive(self):
+        result = self._process('2026-01-20,50.00,PAYMENT\n')
+        assert result['Amount'].iloc[0] == pytest.approx(50.00)
+
+    def test_date(self, subject):
+        assert subject['Date'].iloc[0] == pd.Timestamp('2026-01-15')
+
+    def test_concept_has_no_padding(self, subject):
+        assert subject['Concept'].tolist() == [
+            'SQ *CORNER CAFE Springfield VA USA',
+            'ANNUAL MEMBERSHIP FEE',
+        ]
+
+    def test_raw_data_keeps_the_original_padding(self, subject):
+        raw = json.loads(subject['raw_data'].iloc[1])
+        assert raw['Description'].startswith('ANNUAL MEMBERSHIP FEE   ')
+
+    def test_identical_purchases_get_distinct_hashes(self):
+        result = self._process(self.PURCHASE + self.PURCHASE)
+        assert result['dedupe_hash'].nunique() == 2

@@ -25,7 +25,7 @@ migration = importlib.import_module('transactions.migrations.0012_rehash_importe
 
 SOFI_HEADER = 'Date,Description,Type,Amount,Current balance,Status\n'
 
-# One export per handler, each including an identical pair where possible.
+# One export per handler that existed at migration 0012, each including an identical pair where possible.
 EXPORTS = {
     'sofi-checking': SOFI_HEADER
     + '2026-01-15,COFFEE,Debit Card,-5.00,95.00,Posted\n'
@@ -114,7 +114,8 @@ def sofi(db):
 @pytest.mark.django_db
 class TestRehashImportedTransactions:
     def test_every_handler_is_covered(self):
-        assert EXPORTS.keys() == ACCOUNT_HANDLERS.keys()
+        # Accounts added after 0012 have no transactions for it to rehash.
+        assert EXPORTS.keys() == ACCOUNT_HANDLERS.keys() - {'fnbo-amtrak'}
 
     @pytest.mark.parametrize('handler_key', EXPORTS)
     def test_reimporting_after_the_migration_inserts_nothing(self, handler_key):
