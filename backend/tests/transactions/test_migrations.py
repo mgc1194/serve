@@ -7,6 +7,8 @@ tests/budgets/test_migrations.py.
 
 import importlib
 import json
+from datetime import date
+from decimal import Decimal
 from io import BytesIO
 
 import pytest
@@ -197,6 +199,8 @@ class TestRemoveSofiDuplicates:
             additional_labels='work',
             exclude_from_summary=True,
             concept='Salary',
+            date='2026-01-16',
+            amount='450.00',
         )
         run_migration()
 
@@ -206,16 +210,56 @@ class TestRemoveSofiDuplicates:
         assert kept.additional_labels == 'work'
         assert kept.exclude_from_summary is True
         assert kept.concept == 'Salary'
+        assert kept.date == date(2026, 1, 16)
+        assert kept.amount == Decimal('450.00')
         assert kept.updated_at > original.updated_at
 
     def test_the_original_wins_conflicting_edits(self, sofi):
         label = LabelFactory(household=sofi.household)
-        make_sofi_row(sofi, label=label, concept='Mine')
+        make_sofi_row(sofi, label=label, concept='Mine', date='2026-01-14', amount='400.00')
         make_sofi_row(
-            sofi, type_='ACH', label=LabelFactory(household=sofi.household), concept='Other'
+            sofi,
+            type_='ACH',
+            label=LabelFactory(household=sofi.household),
+            concept='Other',
+            date='2026-01-16',
+            amount='450.00',
         )
         run_migration()
 
         kept = Transaction.objects.get()
         assert kept.label == label
         assert kept.concept == 'Mine'
+        assert kept.date == date(2026, 1, 14)
+        assert kept.amount == Decimal('400.00')
+
+    def test_keeps_edits_on_the_original_when_the_duplicate_is_untouched(self, sofi):
+        original = make_sofi_row(sofi, concept='Mine', date='2026-01-14', amount='400.00')
+        make_sofi_row(sofi, type_='ACH')
+        run_migration()
+
+        kept = Transaction.objects.get()
+        assert (kept.concept, kept.date, kept.amount) == (
+            'Mine',
+            date(2026, 1, 14),
+            Decimal('400.00'),
+        )
+        assert kept.updated_at == original.updated_at
+
+
+def test_cannot_be_rolled_back():
+    assert not any(operation.reversible for operation in migration.Migration.operations)
+
+
+@pytest.mark.django_db
+def test_importing_overlapping_date_ranges_adds_only_the_new_days(sofi):
+    november = '2026-11-20,COFFEE,Debit Card,-5.00,100.00,Posted\n'
+    shared = (
+        '2026-12-10,COFFEE,Debit Card,-5.00,95.00,Posted\n'
+        '2026-12-10,COFFEE,Debit Card,-5.00,90.00,Posted\n'
+    )
+    late_december = '2026-12-20,COFFEE,Debit Card,-5.00,85.00,Posted\n'
+
+    assert import_csv(sofi, SOFI_HEADER + november + shared)['inserted'] == 3
+    assert import_csv(sofi, SOFI_HEADER + shared + late_december)['inserted'] == 1
+    assert Transaction.objects.count() == 4

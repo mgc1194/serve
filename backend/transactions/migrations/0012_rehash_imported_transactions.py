@@ -7,7 +7,9 @@ The new hash (banking/handlers/base.py) covers only the date, amount,
 description, and an occurrence number.
 
 SoFi duplicates must be removed before rehashing, or they would be numbered as
-genuine repeat purchases. Not reversible: removed duplicates cannot be restored.
+genuine repeat purchases. Deliberately irreversible: neither the removed
+duplicates nor the old hashes can be restored, and running the old importer
+against the new hashes would import every transaction again.
 
 The hash logic is copied here rather than imported so that this migration keeps
 producing the same result if the handlers change later.
@@ -58,7 +60,7 @@ def first_value(raw, columns):
     return next((raw[column] for column in columns if column in raw), None)
 
 
-def get_identity(transaction, raw, handler_key):
+def get_imported_fields(transaction, raw, handler_key):
     """Rebuild the (date, amount, description) the handler would produce.
 
     Reads raw_data because the stored fields can be edited after import, and
@@ -78,21 +80,30 @@ def get_identity(transaction, raw, handler_key):
             amount = -amount
     except (TypeError, ValueError, InvalidOperation):
         amount = transaction.amount
-    cents = amount.quantize(Decimal('0.01')) + 0
+    amount = amount.quantize(Decimal('0.01')) + 0
 
     concept = first_value(raw, CONCEPT_COLUMNS)
     if concept is None:
         concept = transaction.concept
 
-    return date.isoformat(), str(cents), ' '.join(str(concept).split())
+    return date, amount, concept
+
+
+def get_identity(transaction, raw, handler_key):
+    date, amount, concept = get_imported_fields(transaction, raw, handler_key)
+    return date.isoformat(), str(amount), ' '.join(str(concept).split())
 
 
 def generate_hash(identity, occurrence):
     return hashlib.sha256(json.dumps([*identity, occurrence]).encode()).hexdigest()
 
 
-def merge_user_edits(original, duplicate):
-    """Copy edits made only on the duplicate; the original wins conflicts."""
+def merge_user_edits(original, duplicate, handler_key):
+    """Copy edits made only on the duplicate; the original wins conflicts.
+
+    Date, amount and concept count as edited when they differ from the imported
+    values, which both rows share because their raw data matches.
+    """
     changed = False
     if original.label_id is None and duplicate.label_id is not None:
         original.label_id = duplicate.label_id
@@ -104,10 +115,12 @@ def merge_user_edits(original, duplicate):
         original.exclude_from_summary = True
         changed = True
 
-    imported_concept = load_raw(original).get('Description')
-    if original.concept == imported_concept and duplicate.concept != imported_concept:
-        original.concept = duplicate.concept
-        changed = True
+    imported_values = get_imported_fields(original, load_raw(original), handler_key)
+    for field, imported in zip(('date', 'amount', 'concept'), imported_values, strict=True):
+        edited = getattr(duplicate, field)
+        if getattr(original, field) == imported and edited != imported:
+            setattr(original, field, edited)
+            changed = True
     return changed
 
 
@@ -122,9 +135,13 @@ def remove_sofi_duplicates(apps, schema_editor):
     originals = {}
     changed = {}
     duplicate_ids = []
-    transactions = Transaction.objects.filter(
-        source='import', account__account_type__handler_key__in=SOFI_KEYS
-    ).order_by('id')
+    transactions = (
+        Transaction.objects.filter(
+            source='import', account__account_type__handler_key__in=SOFI_KEYS
+        )
+        .select_related('account__account_type')
+        .order_by('id')
+    )
     for transaction in transactions:
         raw = load_raw(transaction)
         if 'Type' not in raw or raw.get('Current balance', 'nan') == 'nan':
@@ -135,13 +152,22 @@ def remove_sofi_duplicates(apps, schema_editor):
         if original is transaction:
             continue
         duplicate_ids.append(transaction.id)
-        if merge_user_edits(original, transaction):
+        handler_key = transaction.account.account_type.handler_key
+        if merge_user_edits(original, transaction, handler_key):
             original.updated_at = timezone.now()
             changed[original.id] = original
 
     Transaction.objects.bulk_update(
         changed.values(),
-        ['label', 'additional_labels', 'exclude_from_summary', 'concept', 'updated_at'],
+        [
+            'label',
+            'additional_labels',
+            'exclude_from_summary',
+            'date',
+            'amount',
+            'concept',
+            'updated_at',
+        ],
         batch_size=BATCH_SIZE,
     )
     Transaction.objects.filter(id__in=duplicate_ids).delete()
@@ -175,6 +201,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(remove_sofi_duplicates, migrations.RunPython.noop),
-        migrations.RunPython(rehash_imported_transactions, migrations.RunPython.noop),
+        # No reverse functions, so Django refuses to roll back past this point.
+        migrations.RunPython(remove_sofi_duplicates),
+        migrations.RunPython(rehash_imported_transactions),
     ]
