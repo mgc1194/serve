@@ -160,6 +160,18 @@ class TestRehashImportedTransactions:
         run_migration()
         assert import_csv(account, EXPORTS['chase'])['inserted'] == 0
 
+    def test_reports_sofi_transactions_that_cannot_be_matched_by_balance(self, sofi, mocker):
+        """Without a stored balance, a later export of the same row looks new."""
+        mock_logger = mocker.patch.object(migration, 'logger')
+        make_sofi_row(sofi, balance='1500.0')
+        unmatched = make_sofi_row(sofi, balance='nan')
+        run_migration()
+
+        mock_logger.warning.assert_called_once()
+        assert f'[{unmatched.id}]' in mock_logger.warning.call_args[0][0]
+        csv = SOFI_HEADER + '2026-01-15,PAYROLL,ACH,500.00,1000.00,Posted\n'
+        assert import_csv(sofi, csv)['inserted'] == 1
+
     def test_leaves_manual_transactions_alone(self, sofi):
         manual = TransactionFactory(account=sofi, source='manual')
         run_migration()

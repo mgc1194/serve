@@ -45,17 +45,17 @@ class SoFiHandler(BaseHandler):
     col_amount = 'Amount'
 
     def _dedupe_details(self, raw_df):
-        """Use the running balance, or the description if a row has none.
+        """Use the running balance instead of the description.
 
         SoFi has reworded descriptions of existing transactions between
-        exports, but their balance stays the same.
+        exports, but their balance stays the same. A file with missing balances
+        is rejected, since its rows can't be matched to stored transactions and
+        would be imported again.
         """
-        return [
-            description if pd.isna(balance) else f'balance:{to_cents(balance)}'
-            for description, balance in zip(
-                super()._dedupe_details(raw_df), raw_df['Current balance'], strict=True
-            )
-        ]
+        balances = raw_df['Current balance']
+        if balances.isna().any():
+            raise ValueError('SoFi export has transactions without a balance.')
+        return [f'balance:{to_cents(balance)}' for balance in balances]
 
 
 class SoFiSavingsHandler(SoFiHandler):

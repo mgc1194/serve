@@ -103,10 +103,12 @@ class TestSoFiDedupeHash:
     def test_rows_sharing_a_balance_get_distinct_hashes(self, handler):
         assert len(set(self._hashes(handler, self.TRANSFER, self.TRANSFER))) == 2
 
-    def test_falls_back_to_the_description_without_a_balance(self, handler):
-        house = '2026-01-15,To House Vault,OTHER,-10.00,\n'
-        car = '2026-01-15,To Car Vault,OTHER,-10.00,\n'
-        assert self._hashes(handler, house) != self._hashes(handler, car)
+    def test_rejects_a_file_with_a_blank_balance(self, handler):
+        """A stored transaction that lost its balance would be imported again."""
+        blank = self.TRANSFER.replace('90.00', '')
+        other = '2026-01-16,Miscellaneous Debit,OTHER,-10.00,80.00\n'
+        csv = self.HEADER + blank + other
+        assert handler().process(StringIO(csv)) is None
 
     def test_rejects_a_file_without_a_balance_column(self, handler):
         csv = 'Date,Description,Amount\n2026-01-15,To House Vault,-10.00\n'

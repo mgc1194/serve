@@ -244,6 +244,7 @@ def rehash_imported_transactions(apps, schema_editor):
     Transaction = apps.get_model('transactions', 'Transaction')
 
     seen = defaultdict(Counter)
+    without_balance_ids = []
     transactions = list(
         Transaction.objects.filter(source='import')
         .select_related('account__account_type')
@@ -251,13 +252,22 @@ def rehash_imported_transactions(apps, schema_editor):
     )
     for transaction in transactions:
         handler_key = transaction.account.account_type.handler_key
-        identity = get_identity(transaction, load_raw(transaction), handler_key)
+        raw = load_raw(transaction)
+        if handler_key in SOFI_KEYS and get_sofi_balance(raw, handler_key) is None:
+            without_balance_ids.append(transaction.id)
+        identity = get_identity(transaction, raw, handler_key)
         occurrences = seen[transaction.account_id]
         occurrences[identity] += 1
         transaction.dedupe_hash = generate_hash(identity, occurrences[identity])
 
     # bulk_update leaves updated_at alone: nothing the user sees has changed.
     Transaction.objects.bulk_update(transactions, ['dedupe_hash'], batch_size=BATCH_SIZE)
+    if without_balance_ids:
+        # New SoFi imports are matched by balance, which these rows never stored.
+        logger.warning(
+            'SoFi transactions without a balance, which overlapping imports will add '
+            f'again: {without_balance_ids}'
+        )
 
 
 class Migration(migrations.Migration):
