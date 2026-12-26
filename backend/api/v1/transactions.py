@@ -125,8 +125,8 @@ def _make_dedupe_hash(account_id: int, date: str, concept: str, amount: str) -> 
 
         NOTE: This helper currently hashes only ``account_id``, ``date``,
         ``concept``, and ``amount`` for manually created transactions. CSV
-        import handlers may use a different strategy (for example, hashing the
-        entire raw CSV row), so dedupe hashes for imported transactions are not
+        import handlers use a different format (which includes an occurrence
+        number but no account), so dedupe hashes for imported transactions are not
         guaranteed to collide with those produced here, even for otherwise
         identical transactions.
 
