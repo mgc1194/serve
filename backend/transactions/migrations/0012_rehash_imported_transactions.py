@@ -29,8 +29,9 @@ logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 500
 
-# Rows of one import are created together; a longer pause means another import.
-IMPORT_GAP = timedelta(seconds=60)
+# Rows of one import are created within milliseconds of each other, while
+# uploading another file takes a person longer than this.
+IMPORT_GAP = timedelta(seconds=5)
 
 SOFI_KEYS = ('sofi-checking', 'sofi-savings')
 
@@ -143,22 +144,25 @@ def merge_user_edits(original, duplicate, handler_key):
     return changed
 
 
-def remove_sofi_duplicates(apps, schema_editor):
-    """Remove SoFi transactions that a later import added a second time.
+def has_user_edits(transaction, handler_key):
+    imported = get_imported_fields(transaction, load_raw(transaction), handler_key)
+    return bool(
+        transaction.label_id is not None
+        or transaction.additional_labels
+        or transaction.exclude_from_summary
+        or (transaction.date, transaction.amount, transaction.concept) != imported
+    )
 
-    SoFi reworded types and descriptions, so re-imports are recognized by date,
-    amount and running balance. Transactions within one import can share all
-    three (e.g. moving money out, back, and out again), so they are numbered
-    per import and only matched with the same number in an earlier one. Rows
-    without a balance are left alone.
+
+def group_sofi_transactions(Transaction):
+    """Group SoFi transactions by account, date, amount and running balance.
+
+    Returns one list per group, holding a list of rows for each import. Rows
+    without a balance are left out.
     """
-    Transaction = apps.get_model('transactions', 'Transaction')
-
-    originals = {}
-    changed = {}
-    duplicate_ids = []
+    groups = defaultdict(lambda: defaultdict(list))
+    import_numbers = Counter()
     last_imported_at = {}
-    seen = defaultdict(Counter)  # Occurrences within each account's current import.
     transactions = (
         Transaction.objects.filter(
             source='import', account__account_type__handler_key__in=SOFI_KEYS
@@ -169,24 +173,53 @@ def remove_sofi_duplicates(apps, schema_editor):
     for transaction in transactions:
         account_id = transaction.account_id
         previous = last_imported_at.get(account_id)
-        if previous is None or transaction.imported_at - previous > IMPORT_GAP:
-            seen[account_id].clear()
+        if previous is not None and transaction.imported_at - previous > IMPORT_GAP:
+            import_numbers[account_id] += 1
         last_imported_at[account_id] = transaction.imported_at
 
         raw = load_raw(transaction)
         handler_key = transaction.account.account_type.handler_key
-        if get_sofi_balance(raw, handler_key) is None:
+        if get_sofi_balance(raw, handler_key) is not None:
+            identity = get_identity(transaction, raw, handler_key)
+            groups[account_id, identity][import_numbers[account_id]].append(transaction)
+    return [list(imports.values()) for imports in groups.values()]
+
+
+def remove_sofi_duplicates(apps, schema_editor):
+    """Remove SoFi transactions that a later import added a second time.
+
+    SoFi reworded types and descriptions, so re-imports are recognized by date,
+    amount and running balance. Transactions within one import can share all
+    three (e.g. moving money out, back, and out again), so a group keeps as many
+    as its largest import has.
+
+    In such a group there is no telling which original a duplicate belongs to.
+    Its duplicates are removed only if none has edits that could be lost or end
+    up on the wrong transaction; otherwise the group is left for manual review.
+    """
+    Transaction = apps.get_model('transactions', 'Transaction')
+
+    changed = {}
+    duplicate_ids = []
+    skipped_ids = []
+    for imports in group_sofi_transactions(Transaction):
+        originals = []
+        duplicates = []
+        for rows in imports:
+            duplicates += rows[: len(originals)]
+            originals += rows[len(originals) :]
+
+        handler_key = originals[0].account.account_type.handler_key
+        if len(originals) == 1:
+            original = originals[0]
+            for duplicate in duplicates:
+                if merge_user_edits(original, duplicate, handler_key):
+                    original.updated_at = timezone.now()
+                    changed[original.id] = original
+        elif any(has_user_edits(duplicate, handler_key) for duplicate in duplicates):
+            skipped_ids += [duplicate.id for duplicate in duplicates]
             continue
-        identity = get_identity(transaction, raw, handler_key)
-        seen[account_id][identity] += 1
-        key = (account_id, identity, seen[account_id][identity])
-        original = originals.setdefault(key, transaction)
-        if original is transaction:
-            continue
-        duplicate_ids.append(transaction.id)
-        if merge_user_edits(original, transaction, handler_key):
-            original.updated_at = timezone.now()
-            changed[original.id] = original
+        duplicate_ids += [duplicate.id for duplicate in duplicates]
 
     Transaction.objects.bulk_update(
         changed.values(),
@@ -203,6 +236,8 @@ def remove_sofi_duplicates(apps, schema_editor):
     )
     Transaction.objects.filter(id__in=duplicate_ids).delete()
     logger.info(f'Removed {len(duplicate_ids)} duplicated SoFi transactions.')
+    if skipped_ids:
+        logger.warning(f'Possible SoFi duplicates left for manual review: {skipped_ids}')
 
 
 def rehash_imported_transactions(apps, schema_editor):

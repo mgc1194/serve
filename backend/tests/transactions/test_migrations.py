@@ -77,9 +77,10 @@ def make_sofi_row(
     balance='1000.0',
     description='PAYROLL',
     days_later=0,
+    seconds_later=0,
     **kwargs,
 ):
-    """Create an imported row; days_later says when it was imported."""
+    """Create an imported row; the *_later arguments say when it was imported."""
     raw = {
         'Date': '2026-01-15',
         'Description': description,
@@ -99,7 +100,7 @@ def make_sofi_row(
     transaction = TransactionFactory(account=account, **{**defaults, **kwargs})
     # imported_at is auto_now_add, so it can only be set with an update.
     Transaction.objects.filter(id=transaction.id).update(
-        imported_at=timezone.now() + timedelta(days=days_later)
+        imported_at=timezone.now() + timedelta(days=days_later, seconds=seconds_later)
     )
     transaction.refresh_from_db()
     return transaction
@@ -238,6 +239,36 @@ class TestRemoveSofiDuplicates:
             make_sofi_row(sofi, description=f'New {n}', days_later=30)
         run_migration()
         assert set(Transaction.objects.values_list('id', flat=True)) == {o.id for o in originals}
+
+    def test_removes_a_reimport_uploaded_seconds_later(self, sofi):
+        original = make_sofi_row(sofi)
+        make_sofi_row(sofi, description='REWORDED', seconds_later=10)
+        run_migration()
+        assert Transaction.objects.get().id == original.id
+
+    def test_leaves_edited_duplicates_for_review_when_the_original_is_ambiguous(self, sofi):
+        """The export order may have changed, so the label could belong to either."""
+        for description in ('To House Vault', 'To Car Vault'):
+            make_sofi_row(sofi, description=description)
+        label = LabelFactory(household=sofi.household)
+        make_sofi_row(sofi, description='To Joint Car Vault', days_later=30, label=label)
+        make_sofi_row(sofi, description='To Joint House Vault', days_later=30)
+        run_migration()
+
+        assert Transaction.objects.count() == 4
+        assert Transaction.objects.get(label=label).concept == 'To Joint Car Vault'
+
+    def test_edits_on_ambiguous_originals_stay_where_they_are(self, sofi):
+        label = LabelFactory(household=sofi.household)
+        house = make_sofi_row(sofi, description='To House Vault', label=label)
+        car = make_sofi_row(sofi, description='To Car Vault')
+        # The later export lists them the other way round.
+        make_sofi_row(sofi, description='To Joint Car Vault', days_later=30)
+        make_sofi_row(sofi, description='To Joint House Vault', days_later=30)
+        run_migration()
+
+        kept = dict(Transaction.objects.values_list('id', 'label_id'))
+        assert kept == {house.id: label.id, car.id: None}
 
     def test_does_not_match_across_accounts(self, sofi):
         make_sofi_row(sofi)
