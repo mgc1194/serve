@@ -76,6 +76,43 @@ class TestSoFiCheckingHandler:
         assert subject['Concept'].iloc[0] == 'DIRECT DEPOSIT'
 
 
+# ── SoFi dedupe hash ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize('handler', [SoFiCheckingHandler, SoFiSavingsHandler])
+class TestSoFiDedupeHash:
+    HEADER = 'Date,Description,Type,Amount,Current balance\n'
+    TRANSFER = '2026-01-15,Miscellaneous Debit,OTHER,-10.00,90.00\n'
+
+    def _hashes(self, handler, *rows):
+        result = handler().process(StringIO(self.HEADER + ''.join(rows)))
+        assert result is not None
+        return result['dedupe_hash'].tolist()
+
+    def test_ignores_a_reworded_description(self, handler):
+        reworded = '2026-01-15,To House Vault,INTERNAL_TRANSFER,-10,90.0\n'
+        assert self._hashes(handler, self.TRANSFER) == self._hashes(handler, reworded)
+
+    def test_different_balances_get_distinct_hashes(self, handler):
+        other = '2026-01-15,Miscellaneous Debit,OTHER,-10.00,80.00\n'
+        first, second = self._hashes(handler, self.TRANSFER, other)
+        assert first != second
+        # Each is found again when it is the only one in the file.
+        assert self._hashes(handler, other) == [second]
+
+    def test_rows_sharing_a_balance_get_distinct_hashes(self, handler):
+        assert len(set(self._hashes(handler, self.TRANSFER, self.TRANSFER))) == 2
+
+    def test_falls_back_to_the_description_without_a_balance(self, handler):
+        house = '2026-01-15,To House Vault,OTHER,-10.00,\n'
+        car = '2026-01-15,To Car Vault,OTHER,-10.00,\n'
+        assert self._hashes(handler, house) != self._hashes(handler, car)
+
+    def test_rejects_a_file_without_a_balance_column(self, handler):
+        csv = 'Date,Description,Amount\n2026-01-15,To House Vault,-10.00\n'
+        assert handler().process(StringIO(csv)) is None
+
+
 # ── Capital One Checking ──────────────────────────────────────────────────────
 
 

@@ -91,6 +91,12 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
+def to_cents(value) -> str:
+    """Format an amount the same way however the CSV wrote it (45.5, 45.50)."""
+    # Adding 0 turns a negative zero into a plain one.
+    return str(Decimal(str(value)).quantize(Decimal('0.01')) + 0)
+
+
 class BaseHandler:
     # ── Required — must be set by every subclass ───────────────────────────
     account: str = None  # Account name written to the 'Account' column
@@ -101,9 +107,6 @@ class BaseHandler:
 
     # ── Optional overrides ─────────────────────────────────────────────────
     encoding: str = 'latin1'  # CSV file encoding
-    # Running-balance column. When set, the dedupe hash identifies transactions
-    # by balance instead of description, for banks that reword descriptions.
-    col_balance: str | None = None
     negate_amount: bool = False  # Set True if the bank inverts sign (e.g. Amex, Discover)
     csv_names: list = None  # Column names to assign (for headerless CSVs e.g. Wells Fargo)
     csv_header: int | None = 0  # Row index to use as header; None for headerless CSVs
@@ -156,15 +159,14 @@ class BaseHandler:
         amount = -raw_df[self.col_amount] if self.negate_amount else raw_df[self.col_amount]
 
         dates = pd.to_datetime(raw_df[self.col_date], format=self.date_format)
-        concepts = raw_df[self.col_concept]
-        balances = raw_df[self.col_balance] if self.col_balance else [None] * len(raw_df)
+        details = self._dedupe_details(raw_df)
 
         clean_df = pd.DataFrame(
             {
-                'dedupe_hash': self._generate_dedupe_hashes(dates, amount, concepts, balances),
+                'dedupe_hash': self._generate_dedupe_hashes(dates, amount, details),
                 'raw_data': raw_df.apply(lambda row: json.dumps(row.astype(str).to_dict()), axis=1),
                 'Date': dates,
-                'Concept': concepts,
+                'Concept': raw_df[self.col_concept],
                 'Account': self.account,
                 'Amount': amount,
                 'Label': None,
@@ -181,40 +183,30 @@ class BaseHandler:
         source columns. The default implementation is a no-op."""
         return df
 
+    def _dedupe_details(self, raw_df: pd.DataFrame) -> list[str]:
+        """What tells apart transactions with the same date and amount.
+
+        This is the description, ignoring padding. Override it for banks that
+        reword descriptions but provide something more stable.
+        """
+        return [' '.join(str(concept).split()) for concept in raw_df[self.col_concept]]
+
     @classmethod
-    def _generate_dedupe_hashes(cls, dates, amounts, concepts, balances) -> list[str]:
+    def _generate_dedupe_hashes(cls, dates, amounts, details) -> list[str]:
         """Return one dedupe hash per row, in row order.
 
-        Rows sharing an identity (see _dedupe_identity) are numbered 1, 2, 3...
-        within the file, so genuinely repeated purchases stay distinct while
+        Rows sharing a date, amount and detail are numbered 1, 2, 3... within
+        the file, so genuinely repeated purchases stay distinct while
         re-importing the same day yields the same hashes. Identical rows are
         interchangeable, so the order of rows in the file doesn't matter.
         """
         seen = Counter()
         hashes = []
-        for row in zip(dates, amounts, concepts, balances, strict=True):
-            identity = cls._dedupe_identity(*row)
+        for date, amount, detail in zip(dates, amounts, details, strict=True):
+            identity = (date.date().isoformat(), to_cents(amount), detail)
             seen[identity] += 1
             hashes.append(cls._generate_dedupe_hash(identity, seen[identity]))
         return hashes
-
-    @staticmethod
-    def _dedupe_identity(date, amount, concept, balance=None) -> tuple[str, str, str]:
-        """Normalize the fields that define a transaction, so formatting
-        differences between exports (45.5 vs 45.50, padding) don't matter.
-
-        The balance replaces the description when there is one.
-        """
-
-        def to_cents(value) -> str:
-            # Adding 0 turns a negative zero into a plain one.
-            return str(Decimal(str(value)).quantize(Decimal('0.01')) + 0)
-
-        if balance is None or pd.isna(balance):
-            detail = ' '.join(str(concept).split())
-        else:
-            detail = f'balance:{to_cents(balance)}'
-        return date.date().isoformat(), to_cents(amount), detail
 
     @staticmethod
     def _generate_dedupe_hash(identity: tuple[str, str, str], occurrence: int) -> str:

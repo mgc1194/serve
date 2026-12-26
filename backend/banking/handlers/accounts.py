@@ -31,30 +31,39 @@ import pandas as pd
 
 from banking.constants import HandlerKeys
 
-from .base import BaseHandler
+from .base import BaseHandler, to_cents
 
 # ── SoFi ──────────────────────────────────────────────────────────────────────
 
-# SoFi has renamed types and reworded descriptions of existing transactions
-# between exports, but their running balance stays the same.
+
+class SoFiHandler(BaseHandler):
+    """Shared by both SoFi accounts, which export the same columns."""
+
+    date_format = '%Y-%m-%d'
+    col_date = 'Date'
+    col_concept = 'Description'
+    col_amount = 'Amount'
+
+    def _dedupe_details(self, raw_df):
+        """Use the running balance, or the description if a row has none.
+
+        SoFi has reworded descriptions of existing transactions between
+        exports, but their balance stays the same.
+        """
+        return [
+            description if pd.isna(balance) else f'balance:{to_cents(balance)}'
+            for description, balance in zip(
+                super()._dedupe_details(raw_df), raw_df['Current balance'], strict=True
+            )
+        ]
 
 
-class SoFiSavingsHandler(BaseHandler):
+class SoFiSavingsHandler(SoFiHandler):
     account = 'SoFi Savings'
-    date_format = '%Y-%m-%d'
-    col_date = 'Date'
-    col_concept = 'Description'
-    col_amount = 'Amount'
-    col_balance = 'Current balance'
 
 
-class SoFiCheckingHandler(BaseHandler):
+class SoFiCheckingHandler(SoFiHandler):
     account = 'SoFi Checking'
-    date_format = '%Y-%m-%d'
-    col_date = 'Date'
-    col_concept = 'Description'
-    col_amount = 'Amount'
-    col_balance = 'Current balance'
 
 
 # ── Capital One ───────────────────────────────────────────────────────────────

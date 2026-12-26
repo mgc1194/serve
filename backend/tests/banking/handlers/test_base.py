@@ -22,10 +22,6 @@ class SimpleHandler(BaseHandler):
     col_amount = 'Amount'
 
 
-class BalanceHandler(SimpleHandler):
-    col_balance = 'Balance'
-
-
 class NegatingHandler(BaseHandler):
     account = 'Negating Account'
     date_format = '%Y-%m-%d'
@@ -107,34 +103,6 @@ class TestDedupeHash:
         day = self.COFFEE + self.COFFEE_AGAIN
         longer = '2026-01-14,COFFEE,Debit,-5.00,100.00\n' + day
         assert set(_hashes(self.HEADER + day)) < set(_hashes(self.HEADER + longer))
-
-
-class TestDedupeHashWithBalance:
-    HEADER = 'Date,Description,Amount,Balance\n'
-    TRANSFER = '2026-01-15,Miscellaneous Debit,-10.00,90.00\n'
-
-    def _hashes(self, *rows):
-        return _hashes(self.HEADER + ''.join(rows), BalanceHandler)
-
-    def test_ignores_a_reworded_description(self):
-        reworded = '2026-01-15,To House Vault,-10,90.0\n'
-        assert self._hashes(self.TRANSFER) == self._hashes(reworded)
-
-    def test_different_balances_get_distinct_hashes(self):
-        other = '2026-01-15,Miscellaneous Debit,-10.00,80.00\n'
-        first, second = self._hashes(self.TRANSFER, other)
-        assert first != second
-        # Each is found again when it is the only one in the file.
-        assert self._hashes(other) == [second]
-
-    def test_rows_sharing_a_balance_get_distinct_hashes(self):
-        assert len(set(self._hashes(self.TRANSFER, self.TRANSFER))) == 2
-
-    def test_falls_back_to_the_description_without_a_balance(self):
-        house = '2026-01-15,To House Vault,-10.00,\n'
-        car = '2026-01-15,To Car Vault,-10.00,\n'
-        assert self._hashes(house) != self._hashes(car)
-        assert self._hashes(house) == _hashes(self.HEADER + house)
 
 
 # ── Output DataFrame shape ────────────────────────────────────────────────────
