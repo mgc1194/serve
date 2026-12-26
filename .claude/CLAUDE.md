@@ -75,7 +75,8 @@ To run a single test file: `pnpm vitest run src/pages/summary/date-utils.test.ts
 Cross-cutting conventions worth knowing before writing backend code:
 - Imported transactions are deduplicated via a SHA-256 `dedupe_hash` over the date, amount, description, and an
   occurrence number (1, 2, ... for identical rows in a file), unique per `(account, dedupe_hash)`. Other CSV columns
-  are ignored because banks change them. Changing the hash format requires a migration that rehashes stored rows.
+  are ignored because banks change them. SoFi hashes the running balance instead of the description, by overriding
+  `_dedupe_details`. Changing the hash format requires a migration that rehashes stored rows.
   `category`, `additional_labels`, and `exclude_from_summary` are user-set and are
   never overwritten by re-import.
 - Household-scoped resources check membership via the M2M `household.users`, raising `HttpError(403)` for

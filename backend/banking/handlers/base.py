@@ -91,6 +91,12 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
+def to_cents(value) -> str:
+    """Format an amount the same way however the CSV wrote it (45.5, 45.50)."""
+    # Adding 0 turns a negative zero into a plain one.
+    return str(Decimal(str(value)).quantize(Decimal('0.01')) + 0)
+
+
 class BaseHandler:
     # ── Required — must be set by every subclass ───────────────────────────
     account: str = None  # Account name written to the 'Account' column
@@ -153,14 +159,14 @@ class BaseHandler:
         amount = -raw_df[self.col_amount] if self.negate_amount else raw_df[self.col_amount]
 
         dates = pd.to_datetime(raw_df[self.col_date], format=self.date_format)
-        concepts = raw_df[self.col_concept]
+        details = self._dedupe_details(raw_df)
 
         clean_df = pd.DataFrame(
             {
-                'dedupe_hash': self._generate_dedupe_hashes(dates, amount, concepts),
+                'dedupe_hash': self._generate_dedupe_hashes(dates, amount, details),
                 'raw_data': raw_df.apply(lambda row: json.dumps(row.astype(str).to_dict()), axis=1),
                 'Date': dates,
-                'Concept': concepts,
+                'Concept': raw_df[self.col_concept],
                 'Account': self.account,
                 'Amount': amount,
                 'Label': None,
@@ -177,30 +183,30 @@ class BaseHandler:
         source columns. The default implementation is a no-op."""
         return df
 
+    def _dedupe_details(self, raw_df: pd.DataFrame) -> list[str]:
+        """What tells apart transactions with the same date and amount.
+
+        This is the description, ignoring padding. Override it for banks that
+        reword descriptions but provide something more stable.
+        """
+        return [' '.join(str(concept).split()) for concept in raw_df[self.col_concept]]
+
     @classmethod
-    def _generate_dedupe_hashes(cls, dates, amounts, concepts) -> list[str]:
+    def _generate_dedupe_hashes(cls, dates, amounts, details) -> list[str]:
         """Return one dedupe hash per row, in row order.
 
-        Rows sharing a date, amount and description are numbered 1, 2, 3...
-        within the file, so genuinely repeated purchases stay distinct while
+        Rows sharing a date, amount and detail are numbered 1, 2, 3... within
+        the file, so genuinely repeated purchases stay distinct while
         re-importing the same day yields the same hashes. Identical rows are
         interchangeable, so the order of rows in the file doesn't matter.
         """
         seen = Counter()
         hashes = []
-        for row in zip(dates, amounts, concepts, strict=True):
-            identity = cls._dedupe_identity(*row)
+        for date, amount, detail in zip(dates, amounts, details, strict=True):
+            identity = (date.date().isoformat(), to_cents(amount), detail)
             seen[identity] += 1
             hashes.append(cls._generate_dedupe_hash(identity, seen[identity]))
         return hashes
-
-    @staticmethod
-    def _dedupe_identity(date, amount, concept) -> tuple[str, str, str]:
-        """Normalize the fields that define a transaction, so formatting
-        differences between exports (45.5 vs 45.50, padding) don't matter."""
-        # Adding 0 turns a negative zero into a plain one.
-        cents = Decimal(str(amount)).quantize(Decimal('0.01')) + 0
-        return date.date().isoformat(), str(cents), ' '.join(str(concept).split())
 
     @staticmethod
     def _generate_dedupe_hash(identity: tuple[str, str, str], occurrence: int) -> str:

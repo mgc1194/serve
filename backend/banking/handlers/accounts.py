@@ -31,25 +31,39 @@ import pandas as pd
 
 from banking.constants import HandlerKeys
 
-from .base import BaseHandler
+from .base import BaseHandler, to_cents
 
 # ── SoFi ──────────────────────────────────────────────────────────────────────
 
 
-class SoFiSavingsHandler(BaseHandler):
+class SoFiHandler(BaseHandler):
+    """Shared by both SoFi accounts, which export the same columns."""
+
+    date_format = '%Y-%m-%d'
+    col_date = 'Date'
+    col_concept = 'Description'
+    col_amount = 'Amount'
+
+    def _dedupe_details(self, raw_df):
+        """Use the running balance instead of the description.
+
+        SoFi has reworded descriptions of existing transactions between
+        exports, but their balance stays the same. A file with missing balances
+        is rejected, since its rows can't be matched to stored transactions and
+        would be imported again.
+        """
+        balances = raw_df['Current balance']
+        if balances.isna().any():
+            raise ValueError('SoFi export has transactions without a balance.')
+        return [f'balance:{to_cents(balance)}' for balance in balances]
+
+
+class SoFiSavingsHandler(SoFiHandler):
     account = 'SoFi Savings'
-    date_format = '%Y-%m-%d'
-    col_date = 'Date'
-    col_concept = 'Description'
-    col_amount = 'Amount'
 
 
-class SoFiCheckingHandler(BaseHandler):
+class SoFiCheckingHandler(SoFiHandler):
     account = 'SoFi Checking'
-    date_format = '%Y-%m-%d'
-    col_date = 'Date'
-    col_concept = 'Description'
-    col_amount = 'Amount'
 
 
 # ── Capital One ───────────────────────────────────────────────────────────────
