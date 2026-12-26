@@ -363,12 +363,9 @@ class TestCitiCostcoHandlerDollarFormattedCsv:
     def test_empty_debit_credit_cells_do_not_produce_nan(self, purchase):
         assert not purchase['Amount'].isna().any()
 
-    # dedupe_hash and raw_data (base.py) hash every raw cell, including
-    # non-amount ones. If a blank Member Name hashed as "nan" instead of the
-    # "0" previously produced by df.fillna(0), re-importing a CSV with rows
-    # already stored under the old hash would miss the (account, dedupe_hash)
-    # unique-constraint match and insert duplicates.
-    def test_blank_member_name_hashes_as_zero_not_nan(self):
+    # df.fillna(0) covers every column, including non-amount ones, so blanks
+    # are recorded as "0" rather than "nan".
+    def test_blank_member_name_is_recorded_as_zero_not_nan(self):
         # A second, populated Member Name row matters here: pandas only infers
         # an object (mixed-type) dtype for the column — matching the real CSV,
         # where some rows carry a name and others don't — when at least one
@@ -385,10 +382,8 @@ class TestCitiCostcoHandlerDollarFormattedCsv:
 
     # pandas reads an all-integer Debit/Credit column (no blanks) as int64,
     # e.g. 500 rather than 500.00. If _apply_amount_logic overwrote Debit with
-    # a normalized float, raw_data/dedupe_hash would hash "500.0" instead of
-    # "500" — a different hash than what prior imports of this same row
-    # already stored — and raw_data would no longer be the untouched audit
-    # copy of the CSV row (transactions/models.py).
+    # a normalized float, raw_data would no longer be the untouched audit copy
+    # of the CSV row (transactions/models.py).
     def test_integer_debit_is_not_coerced_to_a_float_in_raw_data(self):
         csv = (
             'Status,Date,Description,Debit,Credit,Member Name\n'
@@ -398,13 +393,9 @@ class TestCitiCostcoHandlerDollarFormattedCsv:
         raw = json.loads(result['raw_data'].iloc[0])
         assert raw['Debit'] == '500'
 
-    # _generate_dedupe_hash/raw_data (base.py) hash the derived Amount column
-    # too, not just Debit/Credit — _apply_amount_logic adds it to the same
-    # raw_df they're computed from. When neither Debit nor Credit has a
-    # blank cell anywhere in the file, pandas reads both as int64 and their
-    # sum stays int64 (e.g. 500 + -500 = 0, not 0.0). If cleaning coerced
-    # that to a float, "0" would become "0.0" in the hash and miss the
-    # (account, dedupe_hash) match already stored from a prior import.
+    # raw_data (base.py) records the derived Amount column too. When neither
+    # Debit nor Credit has a blank cell anywhere in the file, pandas reads
+    # both as int64 and their sum should stay an integer.
     def test_fully_populated_integer_columns_keep_an_integer_amount(self):
         csv = (
             'Status,Date,Description,Debit,Credit,Member Name\n'

@@ -83,6 +83,8 @@ import hashlib
 import io
 import json
 import logging
+from collections import Counter
+from decimal import Decimal
 
 import pandas as pd
 
@@ -150,12 +152,15 @@ class BaseHandler:
 
         amount = -raw_df[self.col_amount] if self.negate_amount else raw_df[self.col_amount]
 
+        dates = pd.to_datetime(raw_df[self.col_date], format=self.date_format)
+        concepts = raw_df[self.col_concept]
+
         clean_df = pd.DataFrame(
             {
-                'dedupe_hash': raw_df.apply(self._generate_dedupe_hash, axis=1),
+                'dedupe_hash': self._generate_dedupe_hashes(dates, amount, concepts),
                 'raw_data': raw_df.apply(lambda row: json.dumps(row.astype(str).to_dict()), axis=1),
-                'Date': pd.to_datetime(raw_df[self.col_date], format=self.date_format),
-                'Concept': raw_df[self.col_concept],
+                'Date': dates,
+                'Concept': concepts,
                 'Account': self.account,
                 'Amount': amount,
                 'Label': None,
@@ -172,12 +177,39 @@ class BaseHandler:
         source columns. The default implementation is a no-op."""
         return df
 
-    @staticmethod
-    def _generate_dedupe_hash(row: pd.Series) -> str:
-        """SHA-256 hash of all raw CSV columns.
+    @classmethod
+    def _generate_dedupe_hashes(cls, dates, amounts, concepts) -> list[str]:
+        """Return one dedupe hash per row, in row order.
 
-        Intentionally uses raw data so that fields like 'current balance' or
-        'transaction id' disambiguate otherwise identical rows.
+        Rows sharing a date, amount and description are numbered 1, 2, 3...
+        within the file, so genuinely repeated purchases stay distinct while
+        re-importing the same day yields the same hashes. Identical rows are
+        interchangeable, so the order of rows in the file doesn't matter.
         """
-        unique_string = '_'.join(str(v) for v in row)
+        seen = Counter()
+        hashes = []
+        for row in zip(dates, amounts, concepts, strict=True):
+            identity = cls._dedupe_identity(*row)
+            seen[identity] += 1
+            hashes.append(cls._generate_dedupe_hash(identity, seen[identity]))
+        return hashes
+
+    @staticmethod
+    def _dedupe_identity(date, amount, concept) -> tuple[str, str, str]:
+        """Normalize the fields that define a transaction, so formatting
+        differences between exports (45.5 vs 45.50, padding) don't matter."""
+        # Adding 0 turns a negative zero into a plain one.
+        cents = Decimal(str(amount)).quantize(Decimal('0.01')) + 0
+        return date.date().isoformat(), str(cents), ' '.join(str(concept).split())
+
+    @staticmethod
+    def _generate_dedupe_hash(identity: tuple[str, str, str], occurrence: int) -> str:
+        """SHA-256 of a transaction's identity and its occurrence number.
+
+        Deliberately ignores every other CSV column: banks rename values and
+        add columns without notice, and hashing those re-imported existing
+        transactions as new ones. Changing this format requires a migration
+        that rehashes stored transactions (see transactions/migrations/0012).
+        """
+        unique_string = json.dumps([*identity, occurrence])
         return hashlib.sha256(unique_string.encode()).hexdigest()

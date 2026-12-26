@@ -2,6 +2,7 @@
 tests/banking/handlers/test_base.py — Unit tests for BaseHandler.
 """
 
+import hashlib
 import json
 from io import StringIO
 
@@ -40,47 +41,68 @@ EMPTY_CSV = 'Date,Description,Amount\n'
 BAD_CSV = 'Date,WrongColumn,Amount\n2026-01-15,TRADER JOES,-45.50\n'
 
 
-# ── ID generation ─────────────────────────────────────────────────────────────
+# ── Dedupe hash ─────────────────────────────────────────────────────────────
 
 
-class TestGenerateDedupHash:
-    @pytest.fixture
-    def row(self):
-        return pd.Series({'Date': '2026-01-15', 'Description': 'TRADER JOES', 'Amount': '-45.5'})
+def _hashes(csv: str, handler=SimpleHandler) -> list[str]:
+    result = handler().process(StringIO(csv))
+    assert result is not None
+    return result['dedupe_hash'].tolist()
 
-    def test_produces_a_32_character_string(self, row):
-        assert len(BaseHandler._generate_dedupe_hash(row)) == 64
 
-    def test_produces_a_valid_hex_string(self, row):
-        assert all(c in '0123456789abcdef' for c in BaseHandler._generate_dedupe_hash(row))
+class TestDedupeHash:
+    HEADER = 'Date,Description,Type,Amount,Balance\n'
+    COFFEE = '2026-01-15,COFFEE,Debit,-5.00,95.00\n'
+    COFFEE_AGAIN = '2026-01-15,COFFEE,Debit,-5.00,90.00\n'
+    LUNCH = '2026-01-15,LUNCH,Debit,-9.50,80.50\n'
 
-    def test_is_deterministic(self, row):
-        assert BaseHandler._generate_dedupe_hash(row) == BaseHandler._generate_dedupe_hash(row)
+    def test_is_a_valid_sha256_hex_string(self):
+        (dedupe_hash,) = _hashes(self.HEADER + self.COFFEE)
+        assert len(dedupe_hash) == 64
+        assert all(c in '0123456789abcdef' for c in dedupe_hash)
 
-    def test_different_amounts_produce_different_ids(self):
-        row1 = pd.Series({'Date': '2026-01-15', 'Description': 'TRADER JOES', 'Amount': '-45.5'})
-        row2 = pd.Series({'Date': '2026-01-15', 'Description': 'TRADER JOES', 'Amount': '-2.45'})
-        assert BaseHandler._generate_dedupe_hash(row1) != BaseHandler._generate_dedupe_hash(row2)
+    def test_format_is_stable(self):
+        """Stored hashes depend on this exact format — changing it needs a migration."""
+        expected = hashlib.sha256(b'["2026-01-15", "-5.00", "COFFEE", 1]').hexdigest()
+        assert _hashes(self.HEADER + self.COFFEE) == [expected]
 
-    def test_uses_all_raw_columns_including_dropped_ones(self):
-        """Balance column disambiguates otherwise identical expenses."""
-        row1 = pd.Series(
-            {
-                'Date': '2026-01-15',
-                'Description': 'Expense',
-                'Amount': '500.00',
-                'Balance': '10000.00',
-            }
-        )
-        row2 = pd.Series(
-            {
-                'Date': '2026-01-15',
-                'Description': 'Expense',
-                'Amount': '500.00',
-                'Balance': '10500.00',
-            }
-        )
-        assert BaseHandler._generate_dedupe_hash(row1) != BaseHandler._generate_dedupe_hash(row2)
+    @pytest.mark.parametrize(
+        'other',
+        [
+            '2026-01-16,COFFEE,Debit,-5.00,95.00\n',
+            '2026-01-15,TEA,Debit,-5.00,95.00\n',
+            '2026-01-15,COFFEE,Debit,-5.01,95.00\n',
+            '2026-01-15,COFFEE,Debit,5.00,95.00\n',
+        ],
+    )
+    def test_changes_with_date_description_and_amount(self, other):
+        assert _hashes(self.HEADER + self.COFFEE) != _hashes(self.HEADER + other)
+
+    def test_ignores_changes_in_other_columns(self):
+        renamed = self.COFFEE.replace('Debit', 'ACH').replace('95.00', '42.00')
+        assert _hashes(self.HEADER + self.COFFEE) == _hashes(self.HEADER + renamed)
+
+    def test_ignores_added_columns(self):
+        without_extras = 'Date,Description,Amount\n2026-01-15,COFFEE,-5.00\n'
+        assert _hashes(self.HEADER + self.COFFEE) == _hashes(without_extras)
+
+    def test_ignores_amount_formatting_and_description_padding(self):
+        padded = '2026-01-15,  COFFEE   ,Debit,-5,95.00\n'
+        assert _hashes(self.HEADER + self.COFFEE) == _hashes(self.HEADER + padded)
+
+    def test_identical_transactions_get_distinct_hashes(self):
+        csv = self.HEADER + self.COFFEE + self.COFFEE
+        assert len(set(_hashes(csv))) == 2
+
+    def test_row_order_does_not_change_the_set_of_hashes(self):
+        csv = self.HEADER + self.COFFEE + self.COFFEE_AGAIN + self.LUNCH
+        reordered = self.HEADER + self.LUNCH + self.COFFEE_AGAIN + self.COFFEE
+        assert set(_hashes(csv)) == set(_hashes(reordered))
+
+    def test_overlapping_exports_share_hashes_for_the_same_day(self):
+        day = self.COFFEE + self.COFFEE_AGAIN
+        longer = '2026-01-14,COFFEE,Debit,-5.00,100.00\n' + day
+        assert set(_hashes(self.HEADER + day)) < set(_hashes(self.HEADER + longer))
 
 
 # ── Output DataFrame shape ────────────────────────────────────────────────────
