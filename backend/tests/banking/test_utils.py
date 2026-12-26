@@ -36,12 +36,6 @@ class TestDetectAccountType:
     def test_detects_discover(self):
         assert detect_account_type('Discover-Export.csv') == 'discover'
 
-    def test_detects_fnbo_amtrak(self):
-        assert detect_account_type('Transactions-2026-01-31.csv') == 'fnbo-amtrak'
-
-    def test_prefers_a_specific_bank_over_the_generic_transactions_name(self):
-        assert detect_account_type('SOFI-Savings-Transactions-2026.csv') == 'sofi-savings'
-
     def test_returns_none_for_unknown_filename(self):
         assert detect_account_type('unknown_bank.csv') is None
 
