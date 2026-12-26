@@ -16,6 +16,7 @@ from banking.handlers.accounts import (
     ChaseHandler,
     CitiCostcoHandler,
     DiscoverHandler,
+    FNBOAmtrakHandler,
     SoFiCheckingHandler,
     SoFiSavingsHandler,
     WellsFargoCheckingHandler,
@@ -26,7 +27,7 @@ from banking.handlers.accounts import (
 
 
 class TestSoFiSavingsHandler:
-    CSV = 'Date,Description,Amount\n2026-01-15,VENMO PAYMENT,-180.00\n'
+    CSV = 'Date,Description,Amount,Current balance\n2026-01-15,VENMO PAYMENT,-180.00,20.00\n'
 
     @pytest.fixture
     def subject(self, mocker):
@@ -53,7 +54,7 @@ class TestSoFiSavingsHandler:
 
 
 class TestSoFiCheckingHandler:
-    CSV = 'Date,Description,Amount\n2026-02-01,DIRECT DEPOSIT,2500.00\n'
+    CSV = 'Date,Description,Amount,Current balance\n2026-02-01,DIRECT DEPOSIT,2500.00,2520.00\n'
 
     @pytest.fixture
     def subject(self, mocker):
@@ -74,6 +75,45 @@ class TestSoFiCheckingHandler:
 
     def test_concept(self, subject):
         assert subject['Concept'].iloc[0] == 'DIRECT DEPOSIT'
+
+
+# ── SoFi dedupe hash ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize('handler', [SoFiCheckingHandler, SoFiSavingsHandler])
+class TestSoFiDedupeHash:
+    HEADER = 'Date,Description,Type,Amount,Current balance\n'
+    TRANSFER = '2026-01-15,Miscellaneous Debit,OTHER,-10.00,90.00\n'
+
+    def _hashes(self, handler, *rows):
+        result = handler().process(StringIO(self.HEADER + ''.join(rows)))
+        assert result is not None
+        return result['dedupe_hash'].tolist()
+
+    def test_ignores_a_reworded_description(self, handler):
+        reworded = '2026-01-15,To House Vault,INTERNAL_TRANSFER,-10,90.0\n'
+        assert self._hashes(handler, self.TRANSFER) == self._hashes(handler, reworded)
+
+    def test_different_balances_get_distinct_hashes(self, handler):
+        other = '2026-01-15,Miscellaneous Debit,OTHER,-10.00,80.00\n'
+        first, second = self._hashes(handler, self.TRANSFER, other)
+        assert first != second
+        # Each is found again when it is the only one in the file.
+        assert self._hashes(handler, other) == [second]
+
+    def test_rows_sharing_a_balance_get_distinct_hashes(self, handler):
+        assert len(set(self._hashes(handler, self.TRANSFER, self.TRANSFER))) == 2
+
+    def test_rejects_a_file_with_a_blank_balance(self, handler):
+        """A stored transaction that lost its balance would be imported again."""
+        blank = self.TRANSFER.replace('90.00', '')
+        other = '2026-01-16,Miscellaneous Debit,OTHER,-10.00,80.00\n'
+        csv = self.HEADER + blank + other
+        assert handler().process(StringIO(csv)) is None
+
+    def test_rejects_a_file_without_a_balance_column(self, handler):
+        csv = 'Date,Description,Amount\n2026-01-15,To House Vault,-10.00\n'
+        assert handler().process(StringIO(csv)) is None
 
 
 # ── Capital One Checking ──────────────────────────────────────────────────────
@@ -363,12 +403,9 @@ class TestCitiCostcoHandlerDollarFormattedCsv:
     def test_empty_debit_credit_cells_do_not_produce_nan(self, purchase):
         assert not purchase['Amount'].isna().any()
 
-    # dedupe_hash and raw_data (base.py) hash every raw cell, including
-    # non-amount ones. If a blank Member Name hashed as "nan" instead of the
-    # "0" previously produced by df.fillna(0), re-importing a CSV with rows
-    # already stored under the old hash would miss the (account, dedupe_hash)
-    # unique-constraint match and insert duplicates.
-    def test_blank_member_name_hashes_as_zero_not_nan(self):
+    # df.fillna(0) covers every column, including non-amount ones, so blanks
+    # are recorded as "0" rather than "nan".
+    def test_blank_member_name_is_recorded_as_zero_not_nan(self):
         # A second, populated Member Name row matters here: pandas only infers
         # an object (mixed-type) dtype for the column — matching the real CSV,
         # where some rows carry a name and others don't — when at least one
@@ -385,10 +422,8 @@ class TestCitiCostcoHandlerDollarFormattedCsv:
 
     # pandas reads an all-integer Debit/Credit column (no blanks) as int64,
     # e.g. 500 rather than 500.00. If _apply_amount_logic overwrote Debit with
-    # a normalized float, raw_data/dedupe_hash would hash "500.0" instead of
-    # "500" — a different hash than what prior imports of this same row
-    # already stored — and raw_data would no longer be the untouched audit
-    # copy of the CSV row (transactions/models.py).
+    # a normalized float, raw_data would no longer be the untouched audit copy
+    # of the CSV row (transactions/models.py).
     def test_integer_debit_is_not_coerced_to_a_float_in_raw_data(self):
         csv = (
             'Status,Date,Description,Debit,Credit,Member Name\n'
@@ -398,13 +433,9 @@ class TestCitiCostcoHandlerDollarFormattedCsv:
         raw = json.loads(result['raw_data'].iloc[0])
         assert raw['Debit'] == '500'
 
-    # _generate_dedupe_hash/raw_data (base.py) hash the derived Amount column
-    # too, not just Debit/Credit — _apply_amount_logic adds it to the same
-    # raw_df they're computed from. When neither Debit nor Credit has a
-    # blank cell anywhere in the file, pandas reads both as int64 and their
-    # sum stays int64 (e.g. 500 + -500 = 0, not 0.0). If cleaning coerced
-    # that to a float, "0" would become "0.0" in the hash and miss the
-    # (account, dedupe_hash) match already stored from a prior import.
+    # raw_data (base.py) records the derived Amount column too. When neither
+    # Debit nor Credit has a blank cell anywhere in the file, pandas reads
+    # both as int64 and their sum should stay an integer.
     def test_fully_populated_integer_columns_keep_an_integer_amount(self):
         csv = (
             'Status,Date,Description,Debit,Credit,Member Name\n'
@@ -521,3 +552,48 @@ class TestWellsFargoSavingsHandler:
 
     def test_concept(self, subject):
         assert subject['Concept'].iloc[0] == 'TRANSFER IN'
+
+
+# ── FNBO Amtrak ───────────────────────────────────────────────────────────────
+
+
+class TestFNBOAmtrakHandler:
+    PURCHASE = '2026-01-15,-17.80,SQ *CORNER CAFE          Springfield  VA USA                \n'
+    FEE = '2026-01-16,-99.00,ANNUAL MEMBERSHIP FEE                                       \n'
+
+    def _process(self, csv):
+        return FNBOAmtrakHandler().process(BytesIO(csv.encode('latin1')))
+
+    @pytest.fixture
+    def subject(self):
+        return self._process(self.PURCHASE + self.FEE)
+
+    def test_reads_the_first_row_as_a_transaction(self, subject):
+        assert len(subject) == 2
+
+    def test_account_name(self, subject):
+        assert subject['Account'].iloc[0] == 'Amtrak Card'
+
+    def test_charge_amount_is_negative(self, subject):
+        assert subject['Amount'].iloc[0] == pytest.approx(-17.80)
+
+    def test_credit_amount_is_positive(self):
+        result = self._process('2026-01-20,50.00,PAYMENT\n')
+        assert result['Amount'].iloc[0] == pytest.approx(50.00)
+
+    def test_date(self, subject):
+        assert subject['Date'].iloc[0] == pd.Timestamp('2026-01-15')
+
+    def test_concept_has_no_padding(self, subject):
+        assert subject['Concept'].tolist() == [
+            'SQ *CORNER CAFE Springfield VA USA',
+            'ANNUAL MEMBERSHIP FEE',
+        ]
+
+    def test_raw_data_keeps_the_original_padding(self, subject):
+        raw = json.loads(subject['raw_data'].iloc[1])
+        assert raw['Description'].startswith('ANNUAL MEMBERSHIP FEE   ')
+
+    def test_identical_purchases_get_distinct_hashes(self):
+        result = self._process(self.PURCHASE + self.PURCHASE)
+        assert result['dedupe_hash'].nunique() == 2

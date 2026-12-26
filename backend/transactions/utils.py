@@ -48,7 +48,8 @@ def upsert_transactions(df: pd.DataFrame, account: Account) -> dict:
 
     total = len(df)
 
-    # De-dupe within the incoming batch — banks occasionally export the same row twice
+    # Handlers number identical rows, so hashes within one file are already
+    # distinct; this only guards the unique constraint against other callers.
     df = df.drop_duplicates(subset=['dedupe_hash'])
 
     # Extract all dedupe hashes from the DataFrame

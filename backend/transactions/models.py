@@ -76,6 +76,12 @@ class Transaction(models.Model):
     regardless of source — a manual and an imported transaction with the same
     hash cannot coexist in the same account.
 
+    For imports the hash covers the date, amount and description plus an
+    occurrence number that keeps identical same-day transactions apart (see
+    banking/handlers/base.py). SoFi uses the running balance instead of the
+    description, which it rewords. Other CSV columns are deliberately left out, as
+    banks change them between exports.
+
     raw_data stores the original CSV row as a JSON string for auditing and hash
     re-derivation. It is None for manually created transactions.
 

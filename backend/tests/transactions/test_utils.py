@@ -143,7 +143,7 @@ class TestUpsertTransactions:
         assert result['total'] == 2
 
     def test_deduplicates_within_incoming_batch(self, account):
-        """Banks occasionally export the same row twice — only one should be inserted."""
+        """Rows sharing a hash would violate the unique constraint — only one is inserted."""
         df = pd.DataFrame(
             {
                 'dedupe_hash': ['abc123' * 10 + 'xxxx', 'abc123' * 10 + 'xxxx'],  # duplicate

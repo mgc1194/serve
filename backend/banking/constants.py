@@ -24,3 +24,4 @@ class HandlerKeys:
     WF_CHECKING = 'wf-checking'
     WF_SAVINGS = 'wf-savings'
     CITI_COSTCO = 'citi-costco'
+    FNBO_AMTRAK = 'fnbo-amtrak'

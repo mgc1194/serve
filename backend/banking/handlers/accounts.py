@@ -31,25 +31,39 @@ import pandas as pd
 
 from banking.constants import HandlerKeys
 
-from .base import BaseHandler
+from .base import BaseHandler, to_cents
 
 # ── SoFi ──────────────────────────────────────────────────────────────────────
 
 
-class SoFiSavingsHandler(BaseHandler):
+class SoFiHandler(BaseHandler):
+    """Shared by both SoFi accounts, which export the same columns."""
+
+    date_format = '%Y-%m-%d'
+    col_date = 'Date'
+    col_concept = 'Description'
+    col_amount = 'Amount'
+
+    def _dedupe_details(self, raw_df):
+        """Use the running balance instead of the description.
+
+        SoFi has reworded descriptions of existing transactions between
+        exports, but their balance stays the same. A file with missing balances
+        is rejected, since its rows can't be matched to stored transactions and
+        would be imported again.
+        """
+        balances = raw_df['Current balance']
+        if balances.isna().any():
+            raise ValueError('SoFi export has transactions without a balance.')
+        return [f'balance:{to_cents(balance)}' for balance in balances]
+
+
+class SoFiSavingsHandler(SoFiHandler):
     account = 'SoFi Savings'
-    date_format = '%Y-%m-%d'
-    col_date = 'Date'
-    col_concept = 'Description'
-    col_amount = 'Amount'
 
 
-class SoFiCheckingHandler(BaseHandler):
+class SoFiCheckingHandler(SoFiHandler):
     account = 'SoFi Checking'
-    date_format = '%Y-%m-%d'
-    col_date = 'Date'
-    col_concept = 'Description'
-    col_amount = 'Amount'
 
 
 # ── Capital One ───────────────────────────────────────────────────────────────
@@ -207,11 +221,8 @@ class CitiCostcoHandler(BaseHandler):
         other.
 
         Passes already-numeric values through unchanged (not coerced to
-        float): Debit + Credit contributes to _generate_dedupe_hash
-        (base.py), and when neither column has a blank cell for the whole
-        file, pandas reads them as int64 — coercing to float would turn an
-        already-hashed "0" into "0.0" and miss the (account, dedupe_hash)
-        match on re-import (transactions/models.py)."""
+        float), so the Amount recorded in raw_data keeps the type pandas
+        read from the CSV."""
         if pd.isna(value):
             return 0.0
         if isinstance(value, (int, float)):
@@ -221,22 +232,41 @@ class CitiCostcoHandler(BaseHandler):
 
     @staticmethod
     def _apply_amount_logic(df):
-        # fillna(0) covers every column, not just Debit/Credit — _generate_dedupe_hash
-        # and raw_data (base.py) hash every raw cell, so a blank Member Name or
-        # Description must keep hashing as "0" (not "nan") to match dedupe_hash
-        # values already stored from prior imports of the same rows.
+        # fillna(0) covers every column, not just Debit/Credit — Description is
+        # part of the dedupe hash (base.py), so a blank one must keep reading as
+        # "0" (not "nan") to match transactions already stored.
         df = df.fillna(0)
         # Compute Amount from cleaned copies rather than overwriting Debit/Credit
         # in place — _clean_currency always returns a float, which would
         # otherwise coerce an all-integer column (e.g. 500, read as int64 when
-        # the column has no blanks) to 500.0. raw_data/_generate_dedupe_hash
-        # (base.py) hash Debit/Credit's original values, and raw_data is the
-        # audit copy of the row (see transactions/models.py), so both must
-        # keep the untouched CSV values rather than the normalized ones.
+        # the column has no blanks) to 500.0. raw_data is the
+        # audit copy of the row (see transactions/models.py), so it must keep
+        # the untouched CSV values rather than the normalized ones.
         df['Amount'] = df['Debit'].apply(CitiCostcoHandler._clean_currency) + df['Credit'].apply(
             CitiCostcoHandler._clean_currency
         )
         return df
+
+
+# ── FNBO ──────────────────────────────────────────────────────────────────────
+
+
+class FNBOAmtrakHandler(BaseHandler):
+    """The export has no header row, and charges are already negative."""
+
+    account = 'Amtrak Card'
+    date_format = '%Y-%m-%d'
+    col_date = 'Date'
+    col_concept = 'Description'
+    col_amount = 'Amount'
+    csv_names = ['Date', 'Amount', 'Description']
+    csv_header = None
+
+    def _build_clean_df(self, raw_df):
+        clean_df = super()._build_clean_df(raw_df)
+        # Merchant, city and state are padded into fixed-width columns.
+        clean_df['Concept'] = [' '.join(str(c).split()) for c in clean_df['Concept']]
+        return clean_df
 
 
 # ── Registry ──────────────────────────────────────────────────────────────────
@@ -255,4 +285,5 @@ ACCOUNT_HANDLERS = {
     HandlerKeys.WF_CHECKING: WellsFargoCheckingHandler(),
     HandlerKeys.WF_SAVINGS: WellsFargoSavingsHandler(),
     HandlerKeys.CITI_COSTCO: CitiCostcoHandler(),
+    HandlerKeys.FNBO_AMTRAK: FNBOAmtrakHandler(),
 }
