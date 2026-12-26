@@ -32,6 +32,8 @@ FILE_DETECTION_MAP = {
     'activity': HandlerKeys.AMEX_DELTA,
     'Chase': HandlerKeys.CHASE,
     'Discover': HandlerKeys.DISCOVER,
+    # Generic name, so keep it after every more specific pattern.
+    'Transactions-': HandlerKeys.FNBO_AMTRAK,
 }
 
 

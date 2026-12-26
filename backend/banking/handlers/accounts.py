@@ -248,6 +248,27 @@ class CitiCostcoHandler(BaseHandler):
         return df
 
 
+# ── FNBO ──────────────────────────────────────────────────────────────────────
+
+
+class FNBOAmtrakHandler(BaseHandler):
+    """The export has no header row, and charges are already negative."""
+
+    account = 'Amtrak Card'
+    date_format = '%Y-%m-%d'
+    col_date = 'Date'
+    col_concept = 'Description'
+    col_amount = 'Amount'
+    csv_names = ['Date', 'Amount', 'Description']
+    csv_header = None
+
+    def _build_clean_df(self, raw_df):
+        clean_df = super()._build_clean_df(raw_df)
+        # Merchant, city and state are padded into fixed-width columns.
+        clean_df['Concept'] = [' '.join(str(c).split()) for c in clean_df['Concept']]
+        return clean_df
+
+
 # ── Registry ──────────────────────────────────────────────────────────────────
 # Keys are the display names shown in the UI / used in the CLI.
 # Values are handler instances — one per supported account type.
@@ -264,4 +285,5 @@ ACCOUNT_HANDLERS = {
     HandlerKeys.WF_CHECKING: WellsFargoCheckingHandler(),
     HandlerKeys.WF_SAVINGS: WellsFargoSavingsHandler(),
     HandlerKeys.CITI_COSTCO: CitiCostcoHandler(),
+    HandlerKeys.FNBO_AMTRAK: FNBOAmtrakHandler(),
 }
