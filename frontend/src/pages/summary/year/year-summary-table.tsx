@@ -54,7 +54,8 @@ function AmountRow({
   colorFor,
   renderMonth,
 }: AmountRowProps) {
-  // 0 months (all transactions are in the future) has no average: shown as a dash.
+  // 0 months (none has both started and followed the first transaction) has no
+  // average: shown as a dash.
   const average = averageMonths > 0 ? total / averageMonths : 0;
   const amountSx = (value: number) => ({ color: colorFor?.(value) });
 

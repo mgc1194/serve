@@ -155,6 +155,16 @@ describe('YearSummaryPage rendering', () => {
     expect(screen.queryByText(/average over/i)).toBeNull();
   });
 
+  it('offers no months or average for a year before the first transaction', async () => {
+    mockGetYearSummary.mockResolvedValue(makeYearSummary({ year: 2023 }));
+    renderPage('/summary/year?year=2023');
+    await screen.findByRole('table');
+    expect(screen.queryByRole('button', { name: /^open /i })).toBeNull();
+    expect(screen.queryByText(/average over/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Month' }));
+    expect(screen.getByTestId('url').textContent).toBe('/summary');
+  });
+
   it('hides the loaded summary when a refetch is denied', async () => {
     renderPage();
     await screen.findByRole('table');

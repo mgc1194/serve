@@ -151,6 +151,10 @@ describe('yearRange', () => {
 // ── availableMonths ───────────────────────────────────────────────────────────
 
 describe('availableMonths', () => {
+  it('returns no months for a year before the earliest transaction', () => {
+    expect(availableMonths(2023, '2024-05-10')).toEqual([]);
+  });
+
   it('returns all 12 months for a past year', () => {
     const months = availableMonths(2025, '2025-01-01');
     expect(months).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);

@@ -121,7 +121,13 @@ export function YearSummaryPage() {
 
         <Box sx={{ display: 'flex', gap: 2, mb: 3, flexWrap: 'wrap', alignItems: 'center' }}>
           <SwitchHouseholdButton />
-          <SummaryViewToggle view="year" onChange={() => openMonth(months[months.length - 1] ?? 12)} />
+          <SummaryViewToggle
+            view="year"
+            // The year's latest month, or the current month if it has none.
+            onChange={() =>
+              months.length > 0 ? openMonth(months[months.length - 1]) : navigate('/summary')
+            }
+          />
           <FormControl size="small" sx={{ minWidth: 110 }}>
             <InputLabel id="year-summary-year-label">Year</InputLabel>
             <Select
