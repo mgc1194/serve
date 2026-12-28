@@ -8,6 +8,7 @@ import {
   formatMonthLabel,
   monthDateRange,
   parseMonthStr,
+  parseYearStr,
   toMonthStr,
   yearRange,
 } from './date-utils';
@@ -217,4 +218,19 @@ describe('monthDateRange', () => {
   it('handles December', () => {
     expect(monthDateRange(2026, 12)).toEqual({ from: '2026-12-01', to: '2026-12-31' });
   });
+});
+
+// ── parseYearStr ──────────────────────────────────────────────────────────────
+
+describe('parseYearStr', () => {
+  it('parses a four-digit year', () => {
+    expect(parseYearStr('2024')).toBe(2024);
+  });
+
+  it.each([null, '', 'abc', '20', '0000', '2024.5', '2027'])(
+    'falls back to the current year for %s',
+    raw => {
+      expect(parseYearStr(raw)).toBe(2026);
+    },
+  );
 });

@@ -75,3 +75,9 @@ export function availableMonths(year: number, earliestIso: string | null): numbe
     return true;
   });
 }
+
+/** Parses a "YYYY" URL param, falling back to the current year if it is missing, malformed or in the future. */
+export function parseYearStr(raw: string | null): number {
+  const year = raw !== null && /^[1-9]\d{3}$/.test(raw) ? Number(raw) : currentYear();
+  return Math.min(year, currentYear());
+}

@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getSummary } from '@services/summary';
+import { getSummary, getYearSummary } from '@services/summary';
 
 function mockFetch(status: number, body?: unknown) {
   return vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
@@ -70,6 +70,23 @@ describe('getSummary', () => {
   it('throws ApiError on 403', async () => {
     mockFetch(403, { detail: 'You are not a member of this household.' });
     await expect(getSummary({ household_id: 99 })).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+});
+
+describe('getYearSummary', () => {
+  it('requests the year endpoint with household_id and year', async () => {
+    const spy = mockFetch(200, { year: 2026 });
+    const result = await getYearSummary({ household_id: 7, year: 2026 });
+    const url = (spy.mock.calls[0] as [string])[0];
+    expect(url).toContain('/summary/year/?household_id=7&year=2026');
+    expect(result).toEqual({ year: 2026 });
+  });
+
+  it('throws ApiError on 403', async () => {
+    mockFetch(403, { detail: 'You are not a member of this household.' });
+    await expect(getYearSummary({ household_id: 99, year: 2026 })).rejects.toMatchObject({
       status: 403,
     });
   });

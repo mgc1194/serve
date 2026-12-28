@@ -1,30 +1,42 @@
 """
-api/v1/summary.py — Transaction summary endpoint.
+api/v1/summary.py — Transaction summary endpoints.
 
 Endpoints:
-    GET /api/v1/summary/ — returns transactions aggregated by label (and
-                           category if assigned) for a given household and
-                           optional month.
+    GET /api/v1/summary/      — returns transactions aggregated by label (and
+                                category if assigned) for a given household
+                                and optional month.
+    GET /api/v1/summary/year/ — the same aggregation for a calendar year,
+                                broken down by month.
 
 Query parameters:
     household_id (int, required)  — household to summarise
-    month        (str, optional)  — ISO month string "YYYY-MM"; when omitted
-                                    all-time totals are returned.
+    month        (str, optional)  — /summary/ only. ISO month string "YYYY-MM";
+                                    when omitted all-time totals are returned.
+    year         (int, required)  — /summary/year/ only. Calendar year.
 """
 
 import logging
 from collections import defaultdict
-from datetime import datetime
+from datetime import MAXYEAR, MINYEAR, datetime
 from decimal import Decimal
 
 from django.db.models import Min, Sum
+from django.db.models.functions import ExtractMonth
 from django.shortcuts import get_object_or_404
 from ninja import Router
 from ninja.errors import HttpError
 from ninja.security import django_auth
 
 from budgets.models import Category
-from schemas.summary import CategorySummarySchema, LabelSummarySchema, SummarySchema
+from schemas.summary import (
+    CategorySummarySchema,
+    LabelSummarySchema,
+    SummarySchema,
+    YearCategorySummarySchema,
+    YearLabelSummarySchema,
+    YearSectionSchema,
+    YearSummarySchema,
+)
 from transactions.models import Transaction
 from users.models import Household
 
@@ -34,6 +46,32 @@ router = Router(tags=['Summary'], auth=django_auth)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+
+def _household_transactions(request, household_id: int):
+    """Returns the household's transactions, or raises 404/403.
+
+    Raises:
+        HttpError: 403 if the requesting user is not a member of the household.
+        HttpError: 404 if the household does not exist.
+    """
+    household = get_object_or_404(Household, pk=household_id)
+    if not household.users.filter(pk=request.user.pk).exists():
+        raise HttpError(403, 'You are not a member of this household.')
+    return Transaction.objects.filter(account__household_id=household_id)
+
+
+def _earliest_transaction_date(transactions) -> str | None:
+    """ISO date of the oldest transaction in the queryset, or None if empty."""
+    earliest = transactions.aggregate(earliest=Min('date'))['earliest']
+    return earliest.isoformat() if earliest else None
+
+
+def _is_earning(category_type: str | None, total: Decimal | float) -> bool:
+    """Category type decides the section; without one, the total's sign does."""
+    if category_type is not None:
+        return category_type == Category.Type.EARNING
+    return total >= 0
 
 
 def _build_category_rows(
@@ -112,9 +150,7 @@ def get_summary(
         HttpError: 403 if the requesting user is not a member of the household.
         HttpError: 404 if the household does not exist.
     """
-    household = get_object_or_404(Household, pk=household_id)
-    if not household.users.filter(pk=request.user.pk).exists():
-        raise HttpError(403, 'You are not a member of this household.')
+    all_qs = _household_transactions(request, household_id)
 
     # ── Parse month filter ────────────────────────────────────────────────────
     year: int | None = None
@@ -128,10 +164,7 @@ def get_summary(
             raise HttpError(400, 'month must be a valid "YYYY-MM" string.') from None
 
     # ── Earliest transaction date (unfiltered — always household-wide) ────────
-    all_qs = Transaction.objects.filter(account__household_id=household_id)
-    earliest_agg = all_qs.aggregate(earliest=Min('date'))
-    earliest_date = earliest_agg['earliest']
-    earliest_transaction_date = earliest_date.isoformat() if earliest_date else None
+    earliest_transaction_date = _earliest_transaction_date(all_qs)
 
     # ── Base queryset scoped to household (+ optional month filter) ───────────
     base_qs = all_qs.filter(exclude_from_summary=False)
@@ -171,11 +204,7 @@ def get_summary(
             total=total_val,
         )
 
-        category_type = row['label__category__type']
-        is_earning = (
-            category_type == Category.Type.EARNING if category_type is not None else total_val >= 0
-        )
-        if is_earning:
+        if _is_earning(row['label__category__type'], total_val):
             earnings_labels.append(label_row)
         else:
             spending_labels.append(label_row)
@@ -201,4 +230,141 @@ def get_summary(
         balance=float(net_total),
         uncategorised_total=uncategorised_total,
         earliest_transaction_date=earliest_transaction_date,
+    )
+
+
+# ── GET /summary/year/ ────────────────────────────────────────────────────────
+
+
+def _sum_months(rows: list[list[Decimal]]) -> list[Decimal]:
+    """Adds 12-month rows together column by column."""
+    return [sum((row[i] for row in rows), Decimal('0')) for i in range(12)]
+
+
+def _build_year_section(labels: list[dict]) -> YearSectionSchema:
+    """Groups per-label month rows into categories, with totals at each level.
+
+    Same ordering as _build_category_rows: alphabetical, uncategorised last.
+    Sums stay in Decimal and are converted to float only for the response.
+    """
+    buckets: dict[int | None, list[dict]] = defaultdict(list)
+    for label in labels:
+        buckets[label['category_id']].append(label)
+
+    categories: list[YearCategorySummarySchema] = []
+    for category_id, bucket in sorted(
+        buckets.items(),
+        key=lambda item: (item[1][0]['category_name'] == '', item[1][0]['category_name']),
+    ):
+        monthly = _sum_months([label['monthly'] for label in bucket])
+        categories.append(
+            YearCategorySummarySchema(
+                category_id=category_id,
+                category_name=bucket[0]['category_name'],
+                monthly=[float(value) for value in monthly],
+                total=float(sum(monthly)),
+                labels=[
+                    YearLabelSummarySchema(
+                        label_id=label['label_id'],
+                        label_name=label['label_name'],
+                        label_color=label['label_color'],
+                        category_id=category_id,
+                        category_name=label['category_name'],
+                        monthly=[float(value) for value in label['monthly']],
+                        total=float(sum(label['monthly'])),
+                    )
+                    for label in sorted(bucket, key=lambda label: label['label_name'])
+                ],
+            )
+        )
+
+    section_monthly = _sum_months([label['monthly'] for label in labels])
+    return YearSectionSchema(
+        monthly=[float(value) for value in section_monthly],
+        total=float(sum(section_monthly)),
+        categories=categories,
+    )
+
+
+@router.get('/summary/year/', response=YearSummarySchema)
+def get_year_summary(request, household_id: int, year: int):
+    """Returns a household's calendar year aggregated by label and month.
+
+    Follows the same rules as get_summary: transactions flagged
+    ``exclude_from_summary`` are left out, category type decides the section,
+    and unlabelled transactions are reported separately. A label with no
+    category is placed by the sign of its total for the whole year.
+
+    Args:
+        request:      The HTTP request object. Must be authenticated.
+        household_id: The household whose transactions to summarise.
+        year:         Calendar year, e.g. 2026.
+
+    Returns:
+        YearSummarySchema, where each monthly list has 12 entries.
+
+    Raises:
+        HttpError: 400 if ``year`` is not a valid calendar year.
+        HttpError: 403 if the requesting user is not a member of the household.
+        HttpError: 404 if the household does not exist.
+    """
+    all_qs = _household_transactions(request, household_id)
+
+    if not MINYEAR <= year <= MAXYEAR:
+        raise HttpError(400, 'year must be a valid calendar year.')
+
+    rows = (
+        all_qs.filter(exclude_from_summary=False, date__year=year)
+        .annotate(month=ExtractMonth('date'))
+        .values(
+            'month',
+            'label__id',
+            'label__name',
+            'label__color',
+            'label__category_id',
+            'label__category__name',
+            'label__category__type',
+        )
+        .annotate(total=Sum('amount'))
+    )
+
+    uncategorised = [Decimal('0')] * 12
+    labels: dict[int, dict] = {}
+    for row in rows:
+        month_index = row['month'] - 1
+        label_id = row['label__id']
+        if label_id is None:
+            uncategorised[month_index] += row['total']
+            continue
+        label = labels.setdefault(
+            label_id,
+            {
+                'label_id': label_id,
+                'label_name': row['label__name'],
+                'label_color': row['label__color'],
+                'category_id': row['label__category_id'],
+                'category_name': row['label__category__name'] or '',
+                'category_type': row['label__category__type'],
+                'monthly': [Decimal('0')] * 12,
+            },
+        )
+        label['monthly'][month_index] += row['total']
+
+    earnings: list[dict] = []
+    spending: list[dict] = []
+    for label in labels.values():
+        is_earning = _is_earning(label['category_type'], sum(label['monthly']))
+        (earnings if is_earning else spending).append(label)
+
+    balance = _sum_months([uncategorised, *(label['monthly'] for label in labels.values())])
+
+    return YearSummarySchema(
+        year=year,
+        earnings=_build_year_section(earnings),
+        spending=_build_year_section(spending),
+        uncategorised_monthly=[float(value) for value in uncategorised],
+        uncategorised_total=float(sum(uncategorised)),
+        balance_monthly=[float(value) for value in balance],
+        balance=float(sum(balance)),
+        earliest_transaction_date=_earliest_transaction_date(all_qs),
     )
