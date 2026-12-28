@@ -1,9 +1,9 @@
 // pages/summary/year/year.test.tsx — Unit tests for the year overview page.
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ActiveHouseholdProvider } from '@context/active-household-context';
 import { AuthProvider } from '@context/auth-context';
@@ -82,6 +82,11 @@ async function rowCells(name: string) {
 
 const dashes = (count: number) => Array(count).fill('–');
 
+afterEach(() => {
+  vi.useRealTimers();
+  focusManager.setFocused(undefined);
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
@@ -140,6 +145,38 @@ describe('YearSummaryPage rendering', () => {
     );
     renderPage();
     expect((await rowCells('Groceries')).at(-1)).toBe(expected);
+  });
+
+  it('shows no average when every transaction is in the future', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2025-03-15T12:00:00') });
+    mockGetYearSummary.mockResolvedValue({ ...SUMMARY, earliest_transaction_date: '2025-07-10' });
+    renderPage();
+    expect((await rowCells('Paycheck')).slice(-2)).toEqual(['$3,600.00', '–']);
+    expect(screen.queryByText(/average over/i)).toBeNull();
+  });
+
+  it('hides the loaded summary when a refetch is denied', async () => {
+    renderPage();
+    await screen.findByRole('table');
+    mockGetYearSummary.mockRejectedValue(new ApiError(403, 'Not a member.'));
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    expect(await screen.findByText('Not a member.')).toBeDefined();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(mockGetYearSummary).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a month that nets to zero clickable, unlike an empty one', async () => {
+    mockGetYearSummary.mockResolvedValue(
+      makeYearSummary({
+        spending: [makeYearCategory(2, 'Food', [makeYearLabel(2, 'Groceries', { 3: 0 })])],
+      }),
+    );
+    renderPage();
+    const button = await screen.findByRole('button', { name: /^groceries,/i });
+    expect(button.textContent).toBe('$0.00');
+    expect(button.getAttribute('aria-label')).toContain('March');
+    expect((await rowCells('Groceries')).slice(0, 4)).toEqual(['–', '–', '$0.00', '–']);
   });
 
   it('shows the API error message', async () => {

@@ -63,6 +63,7 @@ class YearLabelSummarySchema(Schema):
     category_id: int | None
     category_name: str  # empty string when uncategorised
     monthly: list[float]  # always 12 entries, January first
+    monthly_counts: list[int]  # transactions per month; tells a zero net from an empty month
     total: float
 
 

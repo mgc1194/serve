@@ -33,4 +33,16 @@ export default meta;
 type Story = StoryObj<typeof YearSummaryTable>;
 
 export const Default: Story = {};
+export const LongNames: Story = {
+  args: {
+    summary: makeYearSummary({
+      spending: [
+        makeYearCategory(2, 'Category with a very long name '.repeat(3), [
+          makeYearLabel(2, 'Unbroken'.repeat(12), everyMonth(-620.35)),
+          makeYearLabel(3, 'A label whose name has many words '.repeat(3), { 2: -140, 3: 0 }),
+        ]),
+      ],
+    }),
+  },
+};
 export const Empty: Story = { args: { summary: makeYearSummary() } };

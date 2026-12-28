@@ -72,6 +72,16 @@ class TestYearSummaryAggregation:
             assert row['monthly'] == _months(m1=-30.30, m12=-5.00)
             assert row['total'] == -35.30
 
+    def test_counts_transactions_in_a_month_that_nets_to_zero(
+        self, auth_client, account, household, food_label
+    ):
+        _tx(account, -25, food_label, date='2026-03-01')
+        _tx(account, 25, food_label, date='2026-03-09')
+        data = auth_client.get(_url(household)).json()
+        label = data['spending']['categories'][0]['labels'][0]
+        assert label['monthly'] == _months()
+        assert label['monthly_counts'] == _months(m3=2)
+
     def test_excludes_other_years(self, auth_client, account, household, food_label):
         _tx(account, -1, food_label, date='2025-12-31')
         _tx(account, -2, food_label, date='2026-06-15')

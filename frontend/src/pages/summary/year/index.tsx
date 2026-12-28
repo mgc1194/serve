@@ -92,7 +92,7 @@ export function YearSummaryPage() {
   const months = availableMonths(year, earliestDate);
   // Months that haven't happened yet, or that predate the household's first
   // transaction, would drag the average towards zero.
-  const averageMonths = months.length || 12;
+  const averageMonths = months.length;
 
   function openMonth(month: number) {
     navigate(`/summary?month=${toMonthStr(year, month)}`);
@@ -152,7 +152,9 @@ export function YearSummaryPage() {
           </Box>
         )}
 
-        {householdId !== undefined && summary && (
+        {/* A failed refetch keeps the previous data, which must not stay on
+            screen if access to the household was revoked. */}
+        {householdId !== undefined && summary && !error && (
           <>
             <YearDetails
               key={`${householdId}-${year}`}
@@ -169,8 +171,9 @@ export function YearSummaryPage() {
               display="block"
               sx={{ mt: 2, textAlign: 'right' }}
             >
-              {activeHousehold?.name} · {year} · Average over {averageMonths}{' '}
-              {averageMonths === 1 ? 'month' : 'months'}
+              {activeHousehold?.name} · {year}
+              {averageMonths > 0 &&
+                ` · Average over ${averageMonths} ${averageMonths === 1 ? 'month' : 'months'}`}
             </Typography>
           </>
         )}

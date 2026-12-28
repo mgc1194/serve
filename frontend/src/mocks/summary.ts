@@ -16,7 +16,10 @@ function sumMonths(rows: number[][]): number[] {
   return EMPTY_MONTHS.map((_, i) => sumCurrency(rows.map(row => row[i])));
 }
 
-/** `amounts` maps month numbers (1–12) to that month's total. */
+/**
+ * `amounts` maps month numbers (1–12) to that month's total. Each listed month
+ * counts as one transaction, so `{ 3: 0 }` is a month that nets to zero.
+ */
 export function makeYearLabel(
   label_id: number,
   label_name: string,
@@ -30,6 +33,7 @@ export function makeYearLabel(
     category_id: null,
     category_name: '',
     monthly,
+    monthly_counts: EMPTY_MONTHS.map((_, i) => (i + 1 in amounts ? 1 : 0)),
     total: sumCurrency(monthly),
   };
 }

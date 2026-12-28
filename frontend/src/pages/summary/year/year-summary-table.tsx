@@ -22,9 +22,9 @@ import { formatCurrency } from '@utils/currency';
 
 // Only negatives get a sign: with this many cells, a "+" on every positive
 // amount is noise. Zero is a dash so months with activity stand out.
-function formatAmount(value: number): string {
+function formatAmount(value: number, zero = '–'): string {
   // Rounds the magnitude, as formatCurrency does: Math.round(-0.5) is 0.
-  if (Math.round(Math.abs(value) * 100) === 0) return '–';
+  if (Math.round(Math.abs(value) * 100) === 0) return zero;
   return `${value < 0 ? '−' : ''}${formatCurrency(value)}`;
 }
 
@@ -54,17 +54,15 @@ function AmountRow({
   colorFor,
   renderMonth,
 }: AmountRowProps) {
-  const average = total / averageMonths;
+  // 0 months (all transactions are in the future) has no average: shown as a dash.
+  const average = averageMonths > 0 ? total / averageMonths : 0;
   const amountSx = (value: number) => ({ color: colorFor?.(value) });
 
   return (
     <TableRow
       sx={{
-        '& > th, & > td': {
-          whiteSpace: 'nowrap',
-          fontVariantNumeric: 'tabular-nums',
-          ...cellSx,
-        },
+        '& > th, & > td': { fontVariantNumeric: 'tabular-nums', ...cellSx },
+        '& > td': { whiteSpace: 'nowrap' },
       }}
     >
       <TableCell
@@ -72,7 +70,18 @@ function AmountRow({
         scope="row"
         sx={{ position: 'sticky', left: 0, zIndex: 1 }}
       >
-        <Box sx={{ pl: indent ? 2 : 0 }}>{name}</Box>
+        {/* Bounded so a long name wraps instead of covering the months on a phone. */}
+        <Box
+          sx={{
+            boxSizing: 'border-box',
+            width: 'max-content',
+            maxWidth: { xs: 140, sm: 260 },
+            overflowWrap: 'anywhere',
+            pl: indent ? 2 : 0,
+          }}
+        >
+          {name}
+        </Box>
       </TableCell>
       {monthly.map((value, i) => (
         <TableCell key={MONTH_NAMES[i]} align="right" sx={amountSx(value)}>
@@ -101,7 +110,7 @@ const BALANCE_CELL = {
 
 interface YearSummaryTableProps {
   summary: YearSummary;
-  /** Number of months the average column divides by. */
+  /** Number of months the average column divides by; 0 leaves it blank. */
   averageMonths: number;
   /** Months (1–12) whose header links to the monthly summary. */
   availableMonths: number[];
@@ -158,7 +167,7 @@ export function YearSummaryTable({
                 cellSx={LABEL_CELL}
                 indent
                 renderMonth={(value, month) =>
-                  formatAmount(value) === '–' ? (
+                  label.monthly_counts[month - 1] === 0 ? (
                     '–'
                   ) : (
                     <Link
@@ -167,10 +176,10 @@ export function YearSummaryTable({
                       color="inherit"
                       underline="hover"
                       onClick={() => onLabelMonthClick(label, month)}
-                      aria-label={`${label.label_name}, ${MONTH_NAMES[month - 1]}: ${formatAmount(value)}. View transactions`}
+                      aria-label={`${label.label_name}, ${MONTH_NAMES[month - 1]}: ${formatAmount(value, '$0.00')}. View transactions`}
                       sx={{ font: 'inherit', verticalAlign: 'baseline' }}
                     >
-                      {formatAmount(value)}
+                      {formatAmount(value, '$0.00')}
                     </Link>
                   )
                 }

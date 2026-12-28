@@ -20,7 +20,7 @@ from collections import defaultdict
 from datetime import MAXYEAR, MINYEAR, datetime
 from decimal import Decimal
 
-from django.db.models import Min, Sum
+from django.db.models import Count, Min, Sum
 from django.db.models.functions import ExtractMonth
 from django.shortcuts import get_object_or_404
 from ninja import Router
@@ -271,6 +271,7 @@ def _build_year_section(labels: list[dict]) -> YearSectionSchema:
                         category_id=category_id,
                         category_name=label['category_name'],
                         monthly=[float(value) for value in label['monthly']],
+                        monthly_counts=label['monthly_counts'],
                         total=float(sum(label['monthly'])),
                     )
                     for label in sorted(bucket, key=lambda label: label['label_name'])
@@ -325,7 +326,7 @@ def get_year_summary(request, household_id: int, year: int):
             'label__category__name',
             'label__category__type',
         )
-        .annotate(total=Sum('amount'))
+        .annotate(total=Sum('amount'), count=Count('id'))
     )
 
     uncategorised = [Decimal('0')] * 12
@@ -346,9 +347,11 @@ def get_year_summary(request, household_id: int, year: int):
                 'category_name': row['label__category__name'] or '',
                 'category_type': row['label__category__type'],
                 'monthly': [Decimal('0')] * 12,
+                'monthly_counts': [0] * 12,
             },
         )
         label['monthly'][month_index] += row['total']
+        label['monthly_counts'][month_index] += row['count']
 
     earnings: list[dict] = []
     spending: list[dict] = []

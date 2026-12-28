@@ -31,6 +31,8 @@ export interface Summary {
 export interface YearLabelSummary extends LabelSummary {
   /** Always 12 totals, January first. */
   monthly: number[];
+  /** Transactions per month, telling a zero net from an empty month. */
+  monthly_counts: number[];
 }
 
 export interface YearCategorySummary {
