@@ -23,7 +23,8 @@ import { formatCurrency } from '@utils/currency';
 // Only negatives get a sign: with this many cells, a "+" on every positive
 // amount is noise. Zero is a dash so months with activity stand out.
 function formatAmount(value: number): string {
-  if (Math.round(value * 100) === 0) return '–';
+  // Rounds the magnitude, as formatCurrency does: Math.round(-0.5) is 0.
+  if (Math.round(Math.abs(value) * 100) === 0) return '–';
   return `${value < 0 ? '−' : ''}${formatCurrency(value)}`;
 }
 

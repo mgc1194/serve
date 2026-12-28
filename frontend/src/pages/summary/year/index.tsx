@@ -34,8 +34,47 @@ import { LabelTransactionsDialog } from '@pages/summary/label-transactions-dialo
 import { SummaryViewToggle } from '@pages/summary/summary-view-toggle';
 import { YearSummaryTable } from '@pages/summary/year/year-summary-table';
 import { useYearSummary } from '@serve/queries/summary';
-import type { YearLabelSummary } from '@serve/types/global';
+import type { YearLabelSummary, YearSummary } from '@serve/types/global';
 import { ApiError } from '@services/summary';
+
+interface YearDetailsProps {
+  householdId: number;
+  year: number;
+  summary: YearSummary;
+  averageMonths: number;
+  availableMonths: number[];
+  onMonthClick: (month: number) => void;
+}
+
+/**
+ * The table and the transactions dialog it opens. Rendered with a key of
+ * household + year, so going Back/Forward to another year closes the dialog
+ * instead of showing the same label's transactions for the wrong year.
+ */
+function YearDetails({ householdId, year, ...tableProps }: YearDetailsProps) {
+  const [selected, setSelected] = useState<{ label: YearLabelSummary; month: number } | null>(null);
+
+  const dialogMonth = selected?.month ?? 1;
+  const { from: dateFrom, to: dateTo } = monthDateRange(year, dialogMonth);
+
+  return (
+    <>
+      <YearSummaryTable
+        {...tableProps}
+        onLabelMonthClick={(label, month) => setSelected({ label, month })}
+      />
+      <LabelTransactionsDialog
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        householdId={householdId}
+        label={selected?.label ?? null}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        monthLabel={formatMonthLabel(toMonthStr(year, dialogMonth))}
+      />
+    </>
+  );
+}
 
 export function YearSummaryPage() {
   const navigate = useNavigate();
@@ -46,8 +85,6 @@ export function YearSummaryPage() {
   const year = parseYearStr(searchParams.get('year'));
   const { data: summary, error, isLoading } = useYearSummary(householdId, year);
 
-  const [selected, setSelected] = useState<{ label: YearLabelSummary; month: number } | null>(null);
-
   const earliestDate = summary?.earliest_transaction_date ?? null;
   // The URL can name a year outside the range (and the range is only known
   // once loaded), so always offer the selected one.
@@ -56,9 +93,6 @@ export function YearSummaryPage() {
   // Months that haven't happened yet, or that predate the household's first
   // transaction, would drag the average towards zero.
   const averageMonths = months.length || 12;
-
-  const dialogMonth = selected?.month ?? 1;
-  const { from: dateFrom, to: dateTo } = monthDateRange(year, dialogMonth);
 
   function openMonth(month: number) {
     navigate(`/summary?month=${toMonthStr(year, month)}`);
@@ -118,14 +152,16 @@ export function YearSummaryPage() {
           </Box>
         )}
 
-        {summary && (
+        {householdId !== undefined && summary && (
           <>
-            <YearSummaryTable
+            <YearDetails
+              key={`${householdId}-${year}`}
+              householdId={householdId}
+              year={year}
               summary={summary}
               averageMonths={averageMonths}
               availableMonths={months}
               onMonthClick={openMonth}
-              onLabelMonthClick={(label, month) => setSelected({ label, month })}
             />
             <Typography
               variant="caption"
@@ -137,18 +173,6 @@ export function YearSummaryPage() {
               {averageMonths === 1 ? 'month' : 'months'}
             </Typography>
           </>
-        )}
-
-        {householdId !== undefined && (
-          <LabelTransactionsDialog
-            open={selected !== null}
-            onClose={() => setSelected(null)}
-            householdId={householdId}
-            label={selected?.label ?? null}
-            dateFrom={dateFrom}
-            dateTo={dateTo}
-            monthLabel={formatMonthLabel(toMonthStr(year, dialogMonth))}
-          />
         )}
       </Container>
     </Box>

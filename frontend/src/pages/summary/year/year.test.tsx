@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ActiveHouseholdProvider } from '@context/active-household-context';
@@ -39,7 +39,13 @@ const SUMMARY = makeYearSummary({
 
 function CurrentUrl() {
   const { pathname, search } = useLocation();
-  return <div data-testid="url">{pathname + search}</div>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <div data-testid="url">{pathname + search}</div>
+      <button type="button" data-testid="browser-back" onClick={() => navigate(-1)} />
+    </>
+  );
 }
 
 function renderPage(url = '/summary/year?year=2025') {
@@ -122,6 +128,20 @@ describe('YearSummaryPage rendering', () => {
     expect((await rowCells('Unlabelled')).slice(0, 2)).toEqual(['$50.00', '−$50.00']);
   });
 
+  it.each([
+    [-0.01, '−$0.01'],
+    [0.01, '$0.01'],
+  ])('does not hide a half-cent average of %s over two months', async (amount, expected) => {
+    mockGetYearSummary.mockResolvedValue(
+      makeYearSummary({
+        spending: [makeYearCategory(2, 'Food', [makeYearLabel(2, 'Groceries', { 11: amount })])],
+        earliest_transaction_date: '2025-11-01',
+      }),
+    );
+    renderPage();
+    expect((await rowCells('Groceries')).at(-1)).toBe(expected);
+  });
+
   it('shows the API error message', async () => {
     mockGetYearSummary.mockRejectedValue(new ApiError(403, 'Not a member.'));
     renderPage();
@@ -147,6 +167,23 @@ describe('YearSummaryPage interactions', () => {
         exclude_from_summary: false,
       }),
     );
+  });
+
+  it('closes the transactions dialog when browser Back changes the year', async () => {
+    const listTransactions = vi.mocked(transactionsService.listTransactions);
+    listTransactions.mockReturnValue(new Promise(() => {}));
+    renderPage('/summary/year?year=2024');
+    await screen.findByRole('table');
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Year' }));
+    fireEvent.click(screen.getByRole('option', { name: '2025' }));
+    fireEvent.click(await screen.findByRole('button', { name: /groceries, february/i }));
+    await screen.findByRole('dialog');
+
+    fireEvent.click(screen.getByTestId('browser-back'));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByTestId('url').textContent).toBe('/summary/year?year=2024');
+    expect(listTransactions).toHaveBeenCalledOnce();
   });
 
   it('links each month header to the monthly summary', async () => {
