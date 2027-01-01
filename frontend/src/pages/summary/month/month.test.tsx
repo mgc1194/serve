@@ -10,7 +10,7 @@
 
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ActiveHouseholdProvider } from '@context/active-household-context';
@@ -65,6 +65,11 @@ function makeSummary(overrides: Partial<Summary> = {}): Summary {
   };
 }
 
+function BrowserBack() {
+  const navigate = useNavigate();
+  return <button type="button" data-testid="browser-back" onClick={() => navigate(-1)} />;
+}
+
 function renderPage(initialEntries: string[] = ['/']) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
@@ -79,6 +84,7 @@ function renderPage(initialEntries: string[] = ['/']) {
         >
           <ActiveHouseholdProvider>
             <MonthSummaryPage />
+            <BrowserBack />
           </ActiveHouseholdProvider>
         </AuthProvider>
       </MemoryRouter>
@@ -127,6 +133,54 @@ describe('MonthSummaryPage stale request regression', () => {
 
     expect(screen.getByText(/\$222\.00/)).toBeDefined();
     expect(screen.queryByText(/\$111\.00/)).toBeNull();
+  });
+});
+
+describe('MonthSummaryPage month changes', () => {
+  const SUMMARY = makeSummary({
+    spending: [
+      {
+        category_id: 2,
+        category_name: 'Food',
+        total: -42.57,
+        labels: [
+          {
+            label_id: 2,
+            label_name: 'Groceries',
+            label_color: '#16a34a',
+            category_id: 2,
+            category_name: 'Food',
+            total: -42.57,
+          },
+        ],
+      },
+    ],
+  });
+
+  it('closes the transactions dialog when browser Back changes the month', async () => {
+    const getSummary = vi.mocked(summaryService.getSummary);
+    getSummary.mockResolvedValue(SUMMARY);
+    const listTransactions = vi.mocked(transactionsService.listTransactions);
+    listTransactions.mockResolvedValue(EMPTY_TRANSACTIONS_PAGE);
+    renderPage(['/?month=2026-02', '/?month=2026-03']);
+    fireEvent.click(await screen.findByText('Groceries'));
+    await screen.findByRole('dialog');
+
+    fireEvent.click(screen.getByTestId('browser-back'));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(getSummary).toHaveBeenLastCalledWith({ household_id: 1, month: '2026-02' });
+    expect(listTransactions).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the selected tab', async () => {
+    vi.mocked(summaryService.getSummary).mockResolvedValue(SUMMARY);
+    renderPage(['/?month=2026-02', '/?month=2026-03']);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Earnings' }));
+
+    fireEvent.click(screen.getByTestId('browser-back'));
+
+    expect(await screen.findByText(/no earnings transactions for february 2026/i)).toBeDefined();
   });
 });
 

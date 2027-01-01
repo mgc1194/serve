@@ -2,7 +2,6 @@
 //
 // Household comes from the session-wide useActiveHousehold() context; only
 // `month` remains URL-driven state.
-// Rendering is delegated to SummaryFilters, SummaryTotalsBar, and SummarySection.
 
 import { Typography } from '@mui/material';
 import { useMemo, useState } from 'react';
@@ -26,7 +25,59 @@ import { SummaryTotalsBar } from '@pages/summary/month/summary-totals-bar';
 import { SummaryPageLayout } from '@pages/summary/summary-page-layout';
 import { SummaryViewToggle } from '@pages/summary/summary-view-toggle';
 import { useMonthSummary } from '@serve/queries/summary';
+import type { Summary } from '@serve/types/global';
 import { ApiError } from '@services/summary';
+
+interface MonthDetailsProps {
+  householdId: number;
+  year: number;
+  month: number;
+  summary: Summary;
+  activeTab: 'spending' | 'earnings';
+  onTabChange: (tab: 'spending' | 'earnings') => void;
+}
+
+/**
+ * The month's figures and the transactions dialog they open. Rendered with a
+ * key of household + month, so going Back/Forward to another month closes the
+ * dialog instead of showing the same label's transactions for the wrong month.
+ * The tab is controlled by the page, so that it does survive a month change.
+ */
+function MonthDetails({
+  householdId,
+  year,
+  month,
+  summary,
+  activeTab,
+  onTabChange,
+}: MonthDetailsProps) {
+  const [selectedLabel, setSelectedLabel] = useState<LabelTransactionsDialogLabel | null>(null);
+
+  const { from: dateFrom, to: dateTo } = monthDateRange(year, month);
+  const monthLabel = formatMonthLabel(toMonthStr(year, month));
+
+  return (
+    <>
+      <SummaryTotalsBar summary={summary} />
+      <SummarySection
+        summary={summary}
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+        monthLabel={monthLabel}
+        onLabelClick={setSelectedLabel}
+      />
+      <LabelTransactionsDialog
+        open={selectedLabel !== null}
+        onClose={() => setSelectedLabel(null)}
+        householdId={householdId}
+        label={selectedLabel}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        monthLabel={monthLabel}
+      />
+    </>
+  );
+}
 
 export function MonthSummaryPage() {
   const navigate = useNavigate();
@@ -41,12 +92,10 @@ export function MonthSummaryPage() {
   const rawMonthParam = searchParams.get('month') ?? currentMonthStr();
   const { year: selectedYear, month: selectedMonth } = parseMonthStr(rawMonthParam);
   const monthParam = toMonthStr(selectedYear, selectedMonth);
-  const { from: monthDateFrom, to: monthDateTo } = monthDateRange(selectedYear, selectedMonth);
 
   const { data: summary, error, isLoading } = useMonthSummary(householdId, monthParam);
 
   const [activeTab, setActiveTab] = useState<'spending' | 'earnings'>('spending');
-  const [selectedLabel, setSelectedLabel] = useState<LabelTransactionsDialogLabel | null>(null);
 
   // Earliest date comes from the last successful fetch — always household-wide,
   // unaffected by the month filter. Used to bound the year/month pickers.
@@ -99,41 +148,26 @@ export function MonthSummaryPage() {
     >
       {/* A failed refetch keeps the previous data, which must not stay on
           screen if access to the household was revoked. */}
-      {summary && !error && (
+      {householdId !== undefined && summary && !error && (
         <>
-          <SummaryTotalsBar summary={summary} />
-
-          <SummarySection
+          <MonthDetails
+            key={`${householdId}-${monthParam}`}
+            householdId={householdId}
+            year={selectedYear}
+            month={selectedMonth}
             summary={summary}
             activeTab={activeTab}
             onTabChange={setActiveTab}
-            monthLabel={formatMonthLabel(monthParam)}
-            onLabelClick={setSelectedLabel}
           />
-
-          {activeHousehold && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              display="block"
-              sx={{ mt: 4, textAlign: 'right' }}
-            >
-              {activeHousehold.name} · {formatMonthLabel(monthParam)}
-            </Typography>
-          )}
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            display="block"
+            sx={{ mt: 4, textAlign: 'right' }}
+          >
+            {activeHousehold?.name} · {formatMonthLabel(monthParam)}
+          </Typography>
         </>
-      )}
-
-      {householdId !== undefined && (
-        <LabelTransactionsDialog
-          open={selectedLabel !== null}
-          onClose={() => setSelectedLabel(null)}
-          householdId={householdId}
-          label={selectedLabel}
-          dateFrom={monthDateFrom}
-          dateTo={monthDateTo}
-          monthLabel={formatMonthLabel(monthParam)}
-        />
       )}
     </SummaryPageLayout>
   );
