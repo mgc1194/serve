@@ -4,14 +4,11 @@
 // `month` remains URL-driven state.
 // Rendering is delegated to SummaryFilters, SummaryTotalsBar, and SummarySection.
 
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import { Alert, Box, Button, CircularProgress, Container, Typography } from '@mui/material';
+import { Typography } from '@mui/material';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
-import { SwitchHouseholdButton } from '@components/switch-household-button';
 import { useActiveHousehold } from '@context/active-household-context';
-import { AppHeader } from '@layout/app-header';
 import {
   availableMonths,
   currentMonthStr,
@@ -26,6 +23,7 @@ import type { LabelTransactionsDialogLabel } from '@pages/summary/label-transact
 import { SummaryFilters } from '@pages/summary/month/summary-filters';
 import { SummarySection } from '@pages/summary/month/summary-section';
 import { SummaryTotalsBar } from '@pages/summary/month/summary-totals-bar';
+import { SummaryPageLayout } from '@pages/summary/summary-page-layout';
 import { SummaryViewToggle } from '@pages/summary/summary-view-toggle';
 import type { Summary } from '@serve/types/global';
 import { ApiError, getSummary } from '@services/summary';
@@ -111,28 +109,11 @@ export function MonthSummaryPage() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
-      <AppHeader />
-      <Container maxWidth="md" sx={{ py: 4 }}>
-        <Button
-          startIcon={<ArrowBackIcon />}
-          onClick={() => navigate('/')}
-          sx={{ mb: 3 }}
-          variant="text"
-          color="inherit"
-        >
-          Dashboard
-        </Button>
-
-        <Typography variant="h4" sx={{ mb: 1 }}>
-          Detailed Summary
-        </Typography>
-        <Typography color="text.secondary" sx={{ mb: 3 }}>
-          Transactions aggregated by label and category.
-        </Typography>
-
-        <Box sx={{ display: 'flex', gap: 2, mb: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-          <SwitchHouseholdButton />
+    <SummaryPageLayout
+      title="Detailed Summary"
+      description="Transactions aggregated by label and category."
+      controls={
+        <>
           <SummaryViewToggle
             view="month"
             onChange={() => navigate(`/summary/year?year=${selectedYear}`)}
@@ -145,57 +126,47 @@ export function MonthSummaryPage() {
             onYearChange={handleYearChange}
             onMonthChange={handleMonthChange}
           />
-        </Box>
+        </>
+      }
+      error={error}
+      isLoading={isLoading}
+    >
+      {!isLoading && summary != null && (
+        <>
+          <SummaryTotalsBar summary={summary} />
 
-        {error && (
-          <Alert severity="error" sx={{ mb: 3 }}>
-            {error}
-          </Alert>
-        )}
-
-        {isLoading && (
-          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-            <CircularProgress />
-          </Box>
-        )}
-
-        {!isLoading && summary != null && (
-          <>
-            <SummaryTotalsBar summary={summary} />
-
-            <SummarySection
-              summary={summary}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              monthLabel={formatMonthLabel(monthParam)}
-              onLabelClick={setSelectedLabel}
-            />
-
-            {activeHousehold && (
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                display="block"
-                sx={{ mt: 4, textAlign: 'right' }}
-              >
-                {activeHousehold.name} · {formatMonthLabel(monthParam)}
-              </Typography>
-            )}
-          </>
-        )}
-
-        {householdId !== undefined && (
-          <LabelTransactionsDialog
-            open={selectedLabel !== null}
-            onClose={() => setSelectedLabel(null)}
-            householdId={householdId}
-            label={selectedLabel}
-            dateFrom={monthDateFrom}
-            dateTo={monthDateTo}
+          <SummarySection
+            summary={summary}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
             monthLabel={formatMonthLabel(monthParam)}
+            onLabelClick={setSelectedLabel}
           />
-        )}
-      </Container>
-    </Box>
+
+          {activeHousehold && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              sx={{ mt: 4, textAlign: 'right' }}
+            >
+              {activeHousehold.name} · {formatMonthLabel(monthParam)}
+            </Typography>
+          )}
+        </>
+      )}
+
+      {householdId !== undefined && (
+        <LabelTransactionsDialog
+          open={selectedLabel !== null}
+          onClose={() => setSelectedLabel(null)}
+          householdId={householdId}
+          label={selectedLabel}
+          dateFrom={monthDateFrom}
+          dateTo={monthDateTo}
+          monthLabel={formatMonthLabel(monthParam)}
+        />
+      )}
+    </SummaryPageLayout>
   );
 }
