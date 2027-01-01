@@ -3,7 +3,7 @@
 // Like MonthSummaryPage, the household comes from useActiveHousehold() and the
 // period (`?year=2026`) lives in the URL.
 
-import { FormControl, InputLabel, MenuItem, Select, Typography } from '@mui/material';
+import { Typography } from '@mui/material';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
@@ -14,12 +14,13 @@ import {
   monthDateRange,
   parseYearStr,
   toMonthStr,
-  yearRange,
+  yearOptions,
 } from '@pages/summary/date-utils';
 import { LabelTransactionsDialog } from '@pages/summary/label-transactions-dialog';
 import { SummaryPageLayout } from '@pages/summary/summary-page-layout';
 import { SummaryViewToggle } from '@pages/summary/summary-view-toggle';
 import { YearSummaryTable } from '@pages/summary/year/year-summary-table';
+import { YearSelect } from '@pages/summary/year-select';
 import { useYearSummary } from '@serve/queries/summary';
 import type { YearLabelSummary, YearSummary } from '@serve/types/global';
 import { ApiError } from '@services/summary';
@@ -73,9 +74,6 @@ export function YearSummaryPage() {
   const { data: summary, error, isLoading } = useYearSummary(householdId, year);
 
   const earliestDate = summary?.earliest_transaction_date ?? null;
-  // The URL can name a year outside the range (and the range is only known
-  // once loaded), so always offer the selected one.
-  const years = [...new Set([...yearRange(earliestDate), year])].sort((a, b) => b - a);
   const months = availableMonths(year, earliestDate);
   // Months that haven't happened yet, or that predate the household's first
   // transaction, would drag the average towards zero.
@@ -99,22 +97,11 @@ export function YearSummaryPage() {
               months.length > 0 ? openMonth(months[months.length - 1]) : navigate('/summary')
             }
           />
-          <FormControl size="small" sx={{ minWidth: 110 }}>
-            <InputLabel id="year-summary-year-label">Year</InputLabel>
-            <Select
-              labelId="year-summary-year-label"
-              id="year-summary-year-select"
-              value={year}
-              label="Year"
-              onChange={e => setSearchParams({ year: String(e.target.value) })}
-            >
-              {years.map(y => (
-                <MenuItem key={y} value={y}>
-                  {y}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          <YearSelect
+            value={year}
+            years={yearOptions(earliestDate, year)}
+            onChange={y => setSearchParams({ year: String(y) })}
+          />
         </>
       }
       error={

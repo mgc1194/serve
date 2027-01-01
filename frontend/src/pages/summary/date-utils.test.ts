@@ -10,6 +10,7 @@ import {
   parseMonthStr,
   parseYearStr,
   toMonthStr,
+  yearOptions,
   yearRange,
 } from './date-utils';
 
@@ -237,4 +238,20 @@ describe('parseYearStr', () => {
       expect(parseYearStr(raw)).toBe(2026);
     },
   );
+});
+
+// ── yearOptions ───────────────────────────────────────────────────────────────
+
+describe('yearOptions', () => {
+  it('matches yearRange when the selected year is in it', () => {
+    expect(yearOptions('2024-05-10', 2025)).toEqual([2026, 2025, 2024]);
+  });
+
+  it('adds a selected year that predates the earliest transaction', () => {
+    expect(yearOptions('2025-05-10', 2023)).toEqual([2026, 2025, 2023]);
+  });
+
+  it('offers the selected year before the earliest date is known', () => {
+    expect(yearOptions(null, 2024)).toEqual([2026, 2024]);
+  });
 });

@@ -6,6 +6,7 @@
 import { Box, FormControl, InputLabel, MenuItem, Select } from '@mui/material';
 
 import { MONTH_NAMES } from '@pages/summary/date-utils';
+import { YearSelect } from '@pages/summary/year-select';
 
 interface SummaryFiltersProps {
   selectedYear: number;
@@ -26,22 +27,7 @@ export function SummaryFilters({
 }: SummaryFiltersProps) {
   return (
     <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-      <FormControl size="small" sx={{ minWidth: 110 }}>
-        <InputLabel id="summary-year-label">Year</InputLabel>
-        <Select
-          labelId="summary-year-label"
-          id="summary-year-select"
-          value={selectedYear}
-          label="Year"
-          onChange={e => onYearChange(Number(e.target.value))}
-        >
-          {years.map(y => (
-            <MenuItem key={y} value={y}>
-              {y}
-            </MenuItem>
-          ))}
-        </Select>
-      </FormControl>
+      <YearSelect value={selectedYear} years={years} onChange={onYearChange} />
 
       <FormControl size="small" sx={{ minWidth: 140 }}>
         <InputLabel id="summary-month-label">Month</InputLabel>

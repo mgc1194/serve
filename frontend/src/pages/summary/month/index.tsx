@@ -16,7 +16,7 @@ import {
   monthDateRange,
   parseMonthStr,
   toMonthStr,
-  yearRange,
+  yearOptions,
 } from '@pages/summary/date-utils';
 import { LabelTransactionsDialog } from '@pages/summary/label-transactions-dialog';
 import type { LabelTransactionsDialogLabel } from '@pages/summary/label-transactions-dialog';
@@ -53,7 +53,10 @@ export function MonthSummaryPage() {
   // unaffected by the month filter. Used to bound the year/month pickers.
   const earliestDate = summary?.earliest_transaction_date ?? null;
 
-  const years = useMemo(() => yearRange(earliestDate), [earliestDate]);
+  const years = useMemo(
+    () => yearOptions(earliestDate, selectedYear),
+    [earliestDate, selectedYear],
+  );
   const months = useMemo(
     () => availableMonths(selectedYear, earliestDate),
     [selectedYear, earliestDate],

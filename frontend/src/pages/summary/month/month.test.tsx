@@ -120,6 +120,17 @@ describe('MonthSummaryPage stale request regression', () => {
   });
 });
 
+describe('MonthSummaryPage year picker', () => {
+  it('shows a year from the URL that predates the first transaction', async () => {
+    vi.mocked(summaryService.getSummary).mockResolvedValue(
+      makeSummary({ earliest_transaction_date: '2025-10-03' }),
+    );
+    renderPage(['/?month=2023-05']);
+    await screen.findByText(/no spending transactions for may 2023/i);
+    expect(screen.getByRole('combobox', { name: 'Year' }).textContent).toBe('2023');
+  });
+});
+
 // Issue #338 follow-up (PR review): the dialog and row unit tests each
 // cover their own half of this feature in isolation — neither would catch
 // a regression in the wiring between them (e.g. a prop renamed or dropped
