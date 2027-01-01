@@ -26,6 +26,7 @@ import type { LabelTransactionsDialogLabel } from '@pages/summary/label-transact
 import { SummaryFilters } from '@pages/summary/summary-filters';
 import { SummarySection } from '@pages/summary/summary-section';
 import { SummaryTotalsBar } from '@pages/summary/summary-totals-bar';
+import { SummaryViewToggle } from '@pages/summary/summary-view-toggle';
 import type { Summary } from '@serve/types/global';
 import { ApiError, getSummary } from '@services/summary';
 
@@ -132,6 +133,10 @@ export function SummaryPage() {
 
         <Box sx={{ display: 'flex', gap: 2, mb: 4, flexWrap: 'wrap', alignItems: 'center' }}>
           <SwitchHouseholdButton />
+          <SummaryViewToggle
+            view="month"
+            onChange={() => navigate(`/summary/year?year=${selectedYear}`)}
+          />
           <SummaryFilters
             selectedYear={selectedYear}
             selectedMonth={selectedMonth}

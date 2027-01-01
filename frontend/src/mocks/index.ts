@@ -10,4 +10,5 @@ export { makeBudget, makeBudgetLine } from '@serve/mocks/budgets';
 export { makeCategory } from '@serve/mocks/categories';
 export { makeHousehold, makeHouseholdDetail, makeHouseholdMember } from '@serve/mocks/households';
 export { makeLabel } from '@serve/mocks/labels';
+export { makeYearCategory, makeYearLabel, makeYearSummary } from '@serve/mocks/summary';
 export { makeFileImportResult, makeTransaction } from '@serve/mocks/transactions';

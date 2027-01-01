@@ -64,14 +64,20 @@ export function yearRange(earliestIso: string | null): number[] {
 
 /**
  * Month numbers (1–12) that are valid for the given year.
- * Excludes future months in the current year and months before the
- * earliest transaction in the earliest year.
+ * Excludes future months in the current year and every month before the
+ * earliest transaction, so a year that predates it has none.
  */
 export function availableMonths(year: number, earliestIso: string | null): number[] {
   const earliest = earliestIso ? parseMonthStr(earliestIso.slice(0, 7)) : null;
   return Array.from({ length: 12 }, (_, i) => i + 1).filter(m => {
     if (year === currentYear() && m > currentMonthNum()) return false;
-    if (earliest && year === earliest.year && m < earliest.month) return false;
+    if (earliest && toMonthStr(year, m) < toMonthStr(earliest.year, earliest.month)) return false;
     return true;
   });
+}
+
+/** Parses a "YYYY" URL param, falling back to the current year if it is missing, malformed or in the future. */
+export function parseYearStr(raw: string | null): number {
+  const year = raw !== null && /^[1-9]\d{3}$/.test(raw) ? Number(raw) : currentYear();
+  return Math.min(year, currentYear());
 }

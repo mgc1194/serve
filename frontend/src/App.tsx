@@ -17,6 +17,7 @@ import { LoginPage } from '@pages/login';
 import { RegisterPage } from '@pages/register';
 import { SettingsPage } from '@pages/settings';
 import { SummaryPage } from '@pages/summary';
+import { YearSummaryPage } from '@pages/summary/year';
 import { TransactionsPage } from '@pages/transactions';
 import theme from '@serve/theme';
 
@@ -76,6 +77,14 @@ export default function App() {
                   element={
                     <ProtectedRoute>
                       <SummaryPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/summary/year"
+                  element={
+                    <ProtectedRoute>
+                      <YearSummaryPage />
                     </ProtectedRoute>
                   }
                 />

@@ -1,6 +1,6 @@
-// services/summary.ts — Typed fetch functions for the summary endpoint.
+// services/summary.ts — Typed fetch functions for the summary endpoints.
 
-import type { Summary } from '@serve/types/global';
+import type { Summary, YearSummary } from '@serve/types/global';
 import { apiFetch, ApiError } from '@services/api-client';
 
 export { ApiError };
@@ -16,4 +16,16 @@ export async function getSummary(params: GetSummaryParams): Promise<Summary> {
   query.set('household_id', String(params.household_id));
   if (params.month != null) query.set('month', params.month);
   return apiFetch<Summary>(`/summary/?${query.toString()}`);
+}
+
+export interface GetYearSummaryParams {
+  household_id: number;
+  year: number;
+}
+
+export async function getYearSummary(params: GetYearSummaryParams): Promise<YearSummary> {
+  const query = new URLSearchParams();
+  query.set('household_id', String(params.household_id));
+  query.set('year', String(params.year));
+  return apiFetch<YearSummary>(`/summary/year/?${query.toString()}`);
 }
