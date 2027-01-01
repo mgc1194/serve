@@ -1,7 +1,7 @@
 // context/active-household-context.tsx — Session-wide active household.
 //
 // Replaces the per-page `household_id` URL parsing that used to be
-// duplicated (and inconsistent) across AccountsPage, SummaryPage, and
+// duplicated (and inconsistent) across AccountsPage, MonthSummaryPage, and
 // TransactionsPage. Mounted inside AuthProvider in App.tsx since it needs
 // `user.households`.
 //

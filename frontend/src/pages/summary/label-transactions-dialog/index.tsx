@@ -84,8 +84,7 @@ export function LabelTransactionsDialog({
     if (!open || !label) return;
 
     let ignore = false;
-    // Synchronizes with the fetch kicked off right below — same
-    // intentional pattern as pages/summary/index.tsx's own fetch effect.
+    // Synchronizes with the fetch kicked off right below.
     // Clearing transactions/totalCount here too (not just on a successful
     // response) matters if this request fails and the user dismisses the
     // error: without this, the *previous* label's rows would otherwise

@@ -1,4 +1,4 @@
-// pages/summary/summary-totals-bar.tsx — Earnings, spending, and balance totals.
+// pages/summary/month/summary-totals-bar.tsx — Earnings, spending, and balance totals.
 
 import { Box, Typography } from '@mui/material';
 

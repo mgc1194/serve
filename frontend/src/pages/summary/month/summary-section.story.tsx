@@ -1,9 +1,9 @@
-// pages/summary/summary-section.story.tsx
+// pages/summary/month/summary-section.story.tsx
 
 import type { Decorator, Meta, StoryObj } from '@storybook/react';
 import { useState } from 'react';
 
-import { SummarySection } from '@pages/summary/summary-section';
+import { SummarySection } from '@pages/summary/month/summary-section';
 import type { Summary } from '@serve/types/global';
 
 const BASE_SUMMARY: Summary = {

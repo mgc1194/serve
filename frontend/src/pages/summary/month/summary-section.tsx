@@ -1,4 +1,4 @@
-// pages/summary/summary-section.tsx — Earnings/Spending tab panel with category table.
+// pages/summary/month/summary-section.tsx — Earnings/Spending tab panel with category table.
 
 import {
   Box,

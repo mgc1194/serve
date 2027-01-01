@@ -1,4 +1,4 @@
-// pages/summary/summary-section.test.tsx
+// pages/summary/month/summary-section.test.tsx
 //
 // Regresses to a bug where this component read `row.category`, a field the
 // backend never sends — SummarySchema (schemas/summary.py) exposes
@@ -10,7 +10,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { SummarySection } from '@pages/summary/summary-section';
+import { SummarySection } from '@pages/summary/month/summary-section';
 import type { LabelSummary, Summary } from '@serve/types/global';
 
 function makeSummary(overrides: Partial<Summary> = {}): Summary {

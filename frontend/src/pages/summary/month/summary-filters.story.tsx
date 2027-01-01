@@ -1,8 +1,8 @@
-// pages/summary/summary-filters.story.tsx
+// pages/summary/month/summary-filters.story.tsx
 
 import type { Meta, StoryObj } from '@storybook/react';
 
-import { SummaryFilters } from '@pages/summary/summary-filters';
+import { SummaryFilters } from '@pages/summary/month/summary-filters';
 
 const meta: Meta<typeof SummaryFilters> = {
   title: 'Summary/SummaryFilters',

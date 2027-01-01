@@ -63,6 +63,15 @@ export function yearRange(earliestIso: string | null): number[] {
 }
 
 /**
+ * The years to offer in a picker, descending. Always includes the selected
+ * one: the URL can name a year outside yearRange, and the earliest date is
+ * only known once the summary has loaded.
+ */
+export function yearOptions(earliestIso: string | null, selectedYear: number): number[] {
+  return [...new Set([...yearRange(earliestIso), selectedYear])].sort((a, b) => b - a);
+}
+
+/**
  * Month numbers (1–12) that are valid for the given year.
  * Excludes future months in the current year and every month before the
  * earliest transaction, so a year that predates it has none.
