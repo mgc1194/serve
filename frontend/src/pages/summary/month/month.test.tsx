@@ -1,4 +1,4 @@
-// pages/summary/summary.test.tsx — Unit test for the SummaryPage
+// pages/summary/month/month.test.tsx — Unit test for the MonthSummaryPage
 // stale-request regression.
 //
 // Regresses to a bug where switching the active household while an
@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ActiveHouseholdProvider } from '@context/active-household-context';
 import { AuthProvider } from '@context/auth-context';
-import { SummaryPage } from '@pages/summary';
+import { MonthSummaryPage } from '@pages/summary/month';
 import { makeHousehold, makeUser } from '@serve/mocks';
 import type { PaginatedTransactions, Summary } from '@serve/types/global';
 import * as summaryService from '@services/summary';
@@ -69,7 +69,7 @@ function renderPage(initialEntries: string[] = ['/']) {
         }}
       >
         <ActiveHouseholdProvider>
-          <SummaryPage />
+          <MonthSummaryPage />
         </ActiveHouseholdProvider>
       </AuthProvider>
     </MemoryRouter>,
@@ -86,7 +86,7 @@ const EMPTY_TRANSACTIONS_PAGE: PaginatedTransactions = {
   sort_dir: 'desc',
 };
 
-describe('SummaryPage stale request regression', () => {
+describe('MonthSummaryPage stale request regression', () => {
   it('ignores a stale response for the previous household after switching', async () => {
     const forA = deferred<Summary>();
     const forB = deferred<Summary>();
@@ -123,11 +123,11 @@ describe('SummaryPage stale request regression', () => {
 // Issue #338 follow-up (PR review): the dialog and row unit tests each
 // cover their own half of this feature in isolation — neither would catch
 // a regression in the wiring between them (e.g. a prop renamed or dropped
-// in pages/summary/index.tsx). This exercises the real path: a click on a
+// in pages/summary/month/index.tsx). This exercises the real path: a click on a
 // SummarySection label row must open LabelTransactionsDialog and fetch with
 // that label's id and the selected month's actual date_from/date_to, not
 // just "some" params.
-describe('SummaryPage label-transactions dialog wiring', () => {
+describe('MonthSummaryPage label-transactions dialog wiring', () => {
   it('opens the dialog and fetches transactions for the clicked label within the selected month', async () => {
     vi.mocked(summaryService.getSummary).mockResolvedValue(
       makeSummary({

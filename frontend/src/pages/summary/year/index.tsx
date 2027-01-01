@@ -1,6 +1,6 @@
 // pages/summary/year/index.tsx — Year overview: every month side by side.
 //
-// Like SummaryPage, the household comes from useActiveHousehold() and the
+// Like MonthSummaryPage, the household comes from useActiveHousehold() and the
 // period (`?year=2026`) lives in the URL.
 
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';

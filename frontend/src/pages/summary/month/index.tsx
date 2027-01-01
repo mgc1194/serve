@@ -1,4 +1,4 @@
-// pages/summary/index.tsx — Detailed summary page.
+// pages/summary/month/index.tsx — Detailed summary page.
 //
 // Household comes from the session-wide useActiveHousehold() context; only
 // `month` remains URL-driven state.
@@ -23,14 +23,14 @@ import {
 } from '@pages/summary/date-utils';
 import { LabelTransactionsDialog } from '@pages/summary/label-transactions-dialog';
 import type { LabelTransactionsDialogLabel } from '@pages/summary/label-transactions-dialog';
-import { SummaryFilters } from '@pages/summary/summary-filters';
-import { SummarySection } from '@pages/summary/summary-section';
-import { SummaryTotalsBar } from '@pages/summary/summary-totals-bar';
+import { SummaryFilters } from '@pages/summary/month/summary-filters';
+import { SummarySection } from '@pages/summary/month/summary-section';
+import { SummaryTotalsBar } from '@pages/summary/month/summary-totals-bar';
 import { SummaryViewToggle } from '@pages/summary/summary-view-toggle';
 import type { Summary } from '@serve/types/global';
 import { ApiError, getSummary } from '@services/summary';
 
-export function SummaryPage() {
+export function MonthSummaryPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeHousehold } = useActiveHousehold();

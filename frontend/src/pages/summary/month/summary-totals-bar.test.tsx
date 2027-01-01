@@ -1,4 +1,4 @@
-// pages/summary/summary-totals-bar.test.tsx
+// pages/summary/month/summary-totals-bar.test.tsx
 //
 // Regresses to a bug where Earnings was always rendered with a hardcoded
 // "+" prefix and Spending with a hardcoded "−", both via Math.abs(value) —
@@ -12,7 +12,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { SummaryTotalsBar } from '@pages/summary/summary-totals-bar';
+import { SummaryTotalsBar } from '@pages/summary/month/summary-totals-bar';
 import type { Summary } from '@serve/types/global';
 
 function makeSummary(overrides: Partial<Summary> = {}): Summary {

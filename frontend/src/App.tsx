@@ -16,7 +16,7 @@ import { HouseholdsPage } from '@pages/households';
 import { LoginPage } from '@pages/login';
 import { RegisterPage } from '@pages/register';
 import { SettingsPage } from '@pages/settings';
-import { SummaryPage } from '@pages/summary';
+import { MonthSummaryPage } from '@pages/summary/month';
 import { YearSummaryPage } from '@pages/summary/year';
 import { TransactionsPage } from '@pages/transactions';
 import theme from '@serve/theme';
@@ -76,7 +76,7 @@ export default function App() {
                   path="/summary"
                   element={
                     <ProtectedRoute>
-                      <SummaryPage />
+                      <MonthSummaryPage />
                     </ProtectedRoute>
                   }
                 />

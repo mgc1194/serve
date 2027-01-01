@@ -1,7 +1,7 @@
-// pages/summary/summary-filters.tsx — Year and month pickers.
+// pages/summary/month/summary-filters.tsx — Year and month pickers.
 //
 // Household is chosen session-wide via SwitchHouseholdButton, rendered
-// alongside this component by SummaryPage.
+// alongside this component by MonthSummaryPage.
 
 import { Box, FormControl, InputLabel, MenuItem, Select } from '@mui/material';
 
