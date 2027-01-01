@@ -5,7 +5,7 @@
 // Rendering is delegated to SummaryFilters, SummaryTotalsBar, and SummarySection.
 
 import { Typography } from '@mui/material';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { useActiveHousehold } from '@context/active-household-context';
@@ -25,8 +25,8 @@ import { SummarySection } from '@pages/summary/month/summary-section';
 import { SummaryTotalsBar } from '@pages/summary/month/summary-totals-bar';
 import { SummaryPageLayout } from '@pages/summary/summary-page-layout';
 import { SummaryViewToggle } from '@pages/summary/summary-view-toggle';
-import type { Summary } from '@serve/types/global';
-import { ApiError, getSummary } from '@services/summary';
+import { useMonthSummary } from '@serve/queries/summary';
+import { ApiError } from '@services/summary';
 
 export function MonthSummaryPage() {
   const navigate = useNavigate();
@@ -43,9 +43,8 @@ export function MonthSummaryPage() {
   const monthParam = toMonthStr(selectedYear, selectedMonth);
   const { from: monthDateFrom, to: monthDateTo } = monthDateRange(selectedYear, selectedMonth);
 
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { data: summary, error, isLoading } = useMonthSummary(householdId, monthParam);
+
   const [activeTab, setActiveTab] = useState<'spending' | 'earnings'>('spending');
   const [selectedLabel, setSelectedLabel] = useState<LabelTransactionsDialogLabel | null>(null);
 
@@ -61,42 +60,6 @@ export function MonthSummaryPage() {
     () => availableMonths(selectedYear, earliestDate),
     [selectedYear, earliestDate],
   );
-
-  useEffect(() => {
-    let ignore = false;
-
-    if (householdId === undefined) {
-      // Resets summary state; part of the same synchronize-with-fetch effect
-      // as the loading branch below.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setSummary(null);
-      setIsLoading(false);
-      return () => {
-        ignore = true;
-      };
-    }
-
-    setIsLoading(true);
-    setError(null);
-    setSummary(null);
-
-    getSummary({ household_id: householdId, month: monthParam })
-      .then(data => {
-        if (!ignore) setSummary(data);
-      })
-      .catch(err => {
-        if (!ignore) {
-          setError(err instanceof ApiError ? err.message : 'Could not load summary.');
-        }
-      })
-      .finally(() => {
-        if (!ignore) setIsLoading(false);
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, [householdId, monthParam]);
 
   function handleYearChange(year: number) {
     // Clamp selected month if it is not valid in the new year.
@@ -131,10 +94,12 @@ export function MonthSummaryPage() {
           />
         </>
       }
-      error={error}
+      error={error && (error instanceof ApiError ? error.message : 'Could not load summary.')}
       isLoading={isLoading}
     >
-      {!isLoading && summary != null && (
+      {/* A failed refetch keeps the previous data, which must not stay on
+          screen if access to the household was revoked. */}
+      {summary && !error && (
         <>
           <SummaryTotalsBar summary={summary} />
 

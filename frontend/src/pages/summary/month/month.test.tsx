@@ -8,9 +8,10 @@
 // suite switches households mid-fetch, resolves the requests out of order,
 // and asserts the page reflects only the latest household's summary.
 
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ActiveHouseholdProvider } from '@context/active-household-context';
 import { AuthProvider } from '@context/auth-context';
@@ -20,7 +21,10 @@ import type { PaginatedTransactions, Summary } from '@serve/types/global';
 import * as summaryService from '@services/summary';
 import * as transactionsService from '@services/transactions';
 
-vi.mock('@services/summary');
+vi.mock('@services/summary', async importOriginal => {
+  const actual = await importOriginal<typeof import('@services/summary')>();
+  return { ...actual, getSummary: vi.fn() };
+});
 vi.mock('@services/transactions', async importOriginal => {
   const actual = await importOriginal<typeof import('@services/transactions')>();
   return { ...actual, listTransactions: vi.fn() };
@@ -35,7 +39,11 @@ const HOUSEHOLD_B = makeHousehold({ id: 2, name: 'Beta Household' });
 // uses the same mock user id, so without this a switch made in one test
 // (the stale-request regression below) would leak into the next test's
 // default active household.
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+});
+afterEach(() => focusManager.setFocused(undefined));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -59,20 +67,22 @@ function makeSummary(overrides: Partial<Summary> = {}): Summary {
 
 function renderPage(initialEntries: string[] = ['/']) {
   return render(
-    <MemoryRouter initialEntries={initialEntries}>
-      <AuthProvider
-        value={{
-          user: makeUser({ households: [HOUSEHOLD_A, HOUSEHOLD_B] }),
-          setUser: vi.fn(),
-          isLoading: false,
-          sessionError: false,
-        }}
-      >
-        <ActiveHouseholdProvider>
-          <MonthSummaryPage />
-        </ActiveHouseholdProvider>
-      </AuthProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={initialEntries}>
+        <AuthProvider
+          value={{
+            user: makeUser({ households: [HOUSEHOLD_A, HOUSEHOLD_B] }),
+            setUser: vi.fn(),
+            isLoading: false,
+            sessionError: false,
+          }}
+        >
+          <ActiveHouseholdProvider>
+            <MonthSummaryPage />
+          </ActiveHouseholdProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -117,6 +127,23 @@ describe('MonthSummaryPage stale request regression', () => {
 
     expect(screen.getByText(/\$222\.00/)).toBeDefined();
     expect(screen.queryByText(/\$111\.00/)).toBeNull();
+  });
+});
+
+describe('MonthSummaryPage denied requests', () => {
+  it('hides the loaded summary when a refetch is denied, without retrying', async () => {
+    const getSummary = vi.mocked(summaryService.getSummary);
+    getSummary.mockResolvedValue(makeSummary({ balance: 111 }));
+    renderPage();
+    await screen.findByText(/\$111\.00/);
+
+    getSummary.mockRejectedValue(new summaryService.ApiError(403, 'Not a member.'));
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+
+    expect(await screen.findByText('Not a member.')).toBeDefined();
+    expect(screen.queryByText(/\$111\.00/)).toBeNull();
+    expect(getSummary).toHaveBeenCalledTimes(2);
   });
 });
 
