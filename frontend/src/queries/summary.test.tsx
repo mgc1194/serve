@@ -16,17 +16,19 @@ vi.mock('@services/summary', async importOriginal => {
 
 const mockGetYearSummary = vi.mocked(getYearSummary);
 
-/** Loads 2025 for households 1 and 2, then fails 2026 for household 1. */
-async function failAfterCaching(error: Error) {
+function setup(initialProps: { id: number; year: number }) {
   const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
+  const hook = renderHook(({ id, year }) => useYearSummary(id, year), { wrapper, initialProps });
+  return { client, ...hook };
+}
+
+/** Loads 2025 for households 1 and 2, then fails 2026 for household 1. */
+async function failAfterCaching(error: Error) {
   mockGetYearSummary.mockResolvedValue(makeYearSummary());
-  const { result, rerender } = renderHook(({ id, year }) => useYearSummary(id, year), {
-    wrapper,
-    initialProps: { id: 2, year: 2025 },
-  });
+  const { client, result, rerender } = setup({ id: 2, year: 2025 });
   await waitFor(() => expect(result.current.summary).toBeDefined());
   rerender({ id: 1, year: 2025 });
   await waitFor(() => expect(result.current.summary).toBeDefined());
@@ -52,6 +54,34 @@ describe('summary queries', () => {
   it('gives up on a 401 and forgets every summary', async () => {
     const outcome = await failAfterCaching(new ApiError(401, 'Signed out.'));
     expect(outcome).toEqual({ requests: 1, one: false, two: false });
+  });
+
+  it('hides the cached period on screen when an earlier request is denied late', async () => {
+    mockGetYearSummary.mockResolvedValue(makeYearSummary());
+    const { result, rerender } = setup({ id: 1, year: 2025 });
+    await waitFor(() => expect(result.current.summary).toBeDefined());
+
+    // 2026 is still loading when the user goes back to 2025, which shows its
+    // cached summary while refetching.
+    let deny2026!: (error: Error) => void;
+    mockGetYearSummary.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        deny2026 = reject;
+      }),
+    );
+    rerender({ id: 1, year: 2026 });
+    mockGetYearSummary.mockReturnValue(new Promise(() => {}));
+    rerender({ id: 1, year: 2025 });
+    expect(result.current.summary).toBeDefined();
+
+    const denied = new ApiError(403, 'No access.');
+    mockGetYearSummary.mockRejectedValue(denied);
+    deny2026(denied);
+
+    await waitFor(() => expect(result.current.summary).toBeUndefined());
+    // 2025 is asked for again, and reports the refusal itself.
+    await waitFor(() => expect(result.current.error).toBe(denied));
+    expect(mockGetYearSummary).toHaveBeenCalledTimes(4);
   });
 
   it('retries a server error and keeps the cache', async () => {

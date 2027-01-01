@@ -5,8 +5,8 @@
 // elsewhere in the app, and nothing invalidates these keys, so every mount
 // refetches.
 
-import { useQuery } from '@tanstack/react-query';
-import type { QueryClient } from '@tanstack/react-query';
+import { hashKey, useQuery } from '@tanstack/react-query';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
 import { ApiError, getSummary, getYearSummary } from '@services/summary';
 
@@ -16,15 +16,28 @@ function isAccessLost(error: unknown): error is ApiError {
 }
 
 /**
- * Drops the cached summaries the user may no longer see, so that moving to
- * another period can't show one while its own request is pending: everything
- * after a 401, otherwise the household's. The active query is left for
- * TanStack Query to settle; useSummaryQuery hides its data.
+ * Drops the cached summaries the user may no longer see: everything after a
+ * 401, otherwise the household's. Without this, one could show while its own
+ * request is pending.
+ *
+ * The refusal can arrive after moving to another period, so a summary on
+ * screen is cleared and requested again. That skips `deniedKey`, whose request
+ * is the one failing (useSummaryQuery hides its data), and any without data,
+ * so that queries denied together can't keep resetting each other.
  */
-function forgetSummaries(client: QueryClient, householdId: number, error: ApiError) {
-  client.removeQueries({
-    queryKey: error.status === 401 ? ['summary'] : ['summary', householdId],
-    type: 'inactive',
+function forgetSummaries(
+  client: QueryClient,
+  householdId: number,
+  deniedKey: QueryKey,
+  error: ApiError,
+) {
+  const queryKey = error.status === 401 ? ['summary'] : ['summary', householdId];
+  client.removeQueries({ queryKey, type: 'inactive' });
+  void client.resetQueries({
+    queryKey,
+    type: 'active',
+    predicate: query =>
+      query.state.data !== undefined && query.queryHash !== hashKey(deniedKey),
   });
 }
 
@@ -35,12 +48,12 @@ function useSummaryQuery<T>(
 ) {
   const { data, error, isLoading, isPaused } = useQuery({
     queryKey: ['summary', householdId, period] as const,
-    queryFn: async ({ client }) => {
+    queryFn: async ({ client, queryKey }) => {
       const id = householdId as number;
       try {
         return await fetchSummary(id);
       } catch (err) {
-        if (isAccessLost(err)) forgetSummaries(client, id, err);
+        if (isAccessLost(err)) forgetSummaries(client, id, queryKey, err);
         throw err;
       }
     },
