@@ -18,6 +18,7 @@ interface SummaryPageLayoutProps {
   controls: ReactNode;
   error: string | null;
   isLoading: boolean;
+  isWaitingForConnection?: boolean;
   /** The caller decides when there is something to show, e.g. not on error. */
   children: ReactNode;
 }
@@ -29,6 +30,7 @@ export function SummaryPageLayout({
   controls,
   error,
   isLoading,
+  isWaitingForConnection = false,
   children,
 }: SummaryPageLayoutProps) {
   const navigate = useNavigate();
@@ -70,6 +72,12 @@ export function SummaryPageLayout({
         {error && (
           <Alert severity="error" sx={{ mb: 3 }}>
             {error}
+          </Alert>
+        )}
+
+        {isWaitingForConnection && (
+          <Alert severity="info" sx={{ mb: 3 }}>
+            You appear to be offline. The summary will load once you reconnect.
           </Alert>
         )}
 

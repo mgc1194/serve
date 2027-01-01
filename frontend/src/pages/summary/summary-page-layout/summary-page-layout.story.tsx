@@ -31,4 +31,5 @@ type Story = StoryObj<typeof SummaryPageLayout>;
 export const Default: Story = {};
 export const FullWidth: Story = { args: { fullWidth: true } };
 export const Loading: Story = { args: { isLoading: true, children: null } };
+export const Offline: Story = { args: { isWaitingForConnection: true, children: null } };
 export const Failed: Story = { args: { error: 'Could not load summary.', children: null } };

@@ -6,30 +6,65 @@
 // refetches.
 
 import { useQuery } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 
 import { ApiError, getSummary, getYearSummary } from '@services/summary';
 
-// Retrying a denied request can't help, and would keep the cached summary on
-// screen while it does. Otherwise, TanStack Query's default of 3.
-function retryUnlessDenied(failureCount: number, error: Error): boolean {
-  return !(error instanceof ApiError && error.isUnauthorized) && failureCount < 3;
+/** Signed out, no longer a member, or the household is gone: final answers. */
+function isAccessLost(error: unknown): error is ApiError {
+  return error instanceof ApiError && (error.isUnauthorized || error.status === 404);
+}
+
+/**
+ * Drops the cached summaries the user may no longer see, so that moving to
+ * another period can't show one while its own request is pending: everything
+ * after a 401, otherwise the household's. The active query is left for
+ * TanStack Query to settle; useSummaryQuery hides its data.
+ */
+function forgetSummaries(client: QueryClient, householdId: number, error: ApiError) {
+  client.removeQueries({
+    queryKey: error.status === 401 ? ['summary'] : ['summary', householdId],
+    type: 'inactive',
+  });
+}
+
+function useSummaryQuery<T>(
+  householdId: number | undefined,
+  period: { month: string } | { year: number },
+  fetchSummary: (householdId: number) => Promise<T>,
+) {
+  const { data, error, isLoading, isPaused } = useQuery({
+    queryKey: ['summary', householdId, period] as const,
+    queryFn: async ({ client }) => {
+      const id = householdId as number;
+      try {
+        return await fetchSummary(id);
+      } catch (err) {
+        if (isAccessLost(err)) forgetSummaries(client, id, err);
+        throw err;
+      }
+    },
+    enabled: householdId !== undefined,
+    // Otherwise, TanStack Query's default of 3.
+    retry: (failureCount, err) => !isAccessLost(err) && failureCount < 3,
+  });
+
+  return {
+    // A failed refetch keeps the previous data, which must not stay on screen
+    // if access to the household was lost.
+    summary: error ? undefined : data,
+    error,
+    isLoading,
+    /** Nothing to show yet, and the request is on hold until the browser is online. */
+    isWaitingForConnection: isPaused && !data && !error,
+  };
 }
 
 /** `month` is an ISO "YYYY-MM" string. */
 export function useMonthSummary(householdId: number | undefined, month: string) {
-  return useQuery({
-    queryKey: ['month-summary', householdId, month] as const,
-    queryFn: () => getSummary({ household_id: householdId as number, month }),
-    enabled: householdId !== undefined,
-    retry: retryUnlessDenied,
-  });
+  return useSummaryQuery(householdId, { month }, id => getSummary({ household_id: id, month }));
 }
 
 export function useYearSummary(householdId: number | undefined, year: number) {
-  return useQuery({
-    queryKey: ['year-summary', householdId, year] as const,
-    queryFn: () => getYearSummary({ household_id: householdId as number, year }),
-    enabled: householdId !== undefined,
-    retry: retryUnlessDenied,
-  });
+  return useSummaryQuery(householdId, { year }, id => getYearSummary({ household_id: id, year }));
 }

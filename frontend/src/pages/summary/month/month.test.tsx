@@ -8,8 +8,8 @@
 // suite switches households mid-fetch, resolves the requests out of order,
 // and asserts the page reflects only the latest household's summary.
 
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -43,7 +43,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
 });
-afterEach(() => focusManager.setFocused(undefined));
+afterEach(() => {
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -90,6 +93,11 @@ function renderPage(initialEntries: string[] = ['/']) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
+}
+
+async function pickMonth(name: string) {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Month' }));
+  fireEvent.click(await screen.findByRole('option', { name }));
 }
 
 const EMPTY_TRANSACTIONS_PAGE: PaginatedTransactions = {
@@ -157,19 +165,21 @@ describe('MonthSummaryPage month changes', () => {
     ],
   });
 
-  it('closes the transactions dialog when browser Back changes the month', async () => {
+  it('closes the transactions dialog when Back returns to an already loaded month', async () => {
     const getSummary = vi.mocked(summaryService.getSummary);
     getSummary.mockResolvedValue(SUMMARY);
     const listTransactions = vi.mocked(transactionsService.listTransactions);
     listTransactions.mockResolvedValue(EMPTY_TRANSACTIONS_PAGE);
-    renderPage(['/?month=2026-02', '/?month=2026-03']);
+    renderPage(['/?month=2026-02']);
+    await screen.findByText('Groceries');
+    await pickMonth('March');
     fireEvent.click(await screen.findByText('Groceries'));
     await screen.findByRole('dialog');
 
     fireEvent.click(screen.getByTestId('browser-back'));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(getSummary).toHaveBeenLastCalledWith({ household_id: 1, month: '2026-02' });
+    expect(screen.getByText(/· february 2026/i)).toBeDefined();
     expect(listTransactions).toHaveBeenCalledOnce();
   });
 
@@ -198,6 +208,36 @@ describe('MonthSummaryPage denied requests', () => {
     expect(await screen.findByText('Not a member.')).toBeDefined();
     expect(screen.queryByText(/\$111\.00/)).toBeNull();
     expect(getSummary).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not show another cached month after access is denied', async () => {
+    const getSummary = vi.mocked(summaryService.getSummary);
+    getSummary.mockResolvedValue(makeSummary({ balance: 111 }));
+    renderPage(['/?month=2026-02']);
+    await screen.findByText(/\$111\.00/);
+    getSummary.mockRejectedValue(new summaryService.ApiError(403, 'Not a member.'));
+    await pickMonth('March');
+    await screen.findByText('Not a member.');
+
+    getSummary.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(screen.getByTestId('browser-back'));
+
+    expect(await screen.findByRole('progressbar')).toBeDefined();
+    expect(screen.queryByText(/\$111\.00/)).toBeNull();
+  });
+});
+
+describe('MonthSummaryPage offline', () => {
+  it('explains that it is waiting, then loads once back online', async () => {
+    vi.mocked(summaryService.getSummary).mockResolvedValue(makeSummary({ balance: 111 }));
+    onlineManager.setOnline(false);
+    renderPage();
+    expect(await screen.findByText(/you appear to be offline/i)).toBeDefined();
+
+    act(() => onlineManager.setOnline(true));
+
+    expect(await screen.findByText(/\$111\.00/)).toBeDefined();
+    expect(screen.queryByText(/you appear to be offline/i)).toBeNull();
   });
 });
 

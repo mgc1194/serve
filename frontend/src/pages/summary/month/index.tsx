@@ -93,7 +93,10 @@ export function MonthSummaryPage() {
   const { year: selectedYear, month: selectedMonth } = parseMonthStr(rawMonthParam);
   const monthParam = toMonthStr(selectedYear, selectedMonth);
 
-  const { data: summary, error, isLoading } = useMonthSummary(householdId, monthParam);
+  const { summary, error, isLoading, isWaitingForConnection } = useMonthSummary(
+    householdId,
+    monthParam,
+  );
 
   const [activeTab, setActiveTab] = useState<'spending' | 'earnings'>('spending');
 
@@ -145,10 +148,9 @@ export function MonthSummaryPage() {
       }
       error={error && (error instanceof ApiError ? error.message : 'Could not load summary.')}
       isLoading={isLoading}
+      isWaitingForConnection={isWaitingForConnection}
     >
-      {/* A failed refetch keeps the previous data, which must not stay on
-          screen if access to the household was revoked. */}
-      {householdId !== undefined && summary && !error && (
+      {householdId !== undefined && summary && (
         <>
           <MonthDetails
             key={`${householdId}-${monthParam}`}

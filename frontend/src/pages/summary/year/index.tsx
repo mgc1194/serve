@@ -71,7 +71,10 @@ export function YearSummaryPage() {
   const householdId = activeHousehold?.id;
 
   const year = parseYearStr(searchParams.get('year'));
-  const { data: summary, error, isLoading } = useYearSummary(householdId, year);
+  const { summary, error, isLoading, isWaitingForConnection } = useYearSummary(
+    householdId,
+    year,
+  );
 
   const earliestDate = summary?.earliest_transaction_date ?? null;
   const months = availableMonths(year, earliestDate);
@@ -108,10 +111,9 @@ export function YearSummaryPage() {
         error && (error instanceof ApiError ? error.message : 'Could not load the year summary.')
       }
       isLoading={isLoading}
+      isWaitingForConnection={isWaitingForConnection}
     >
-      {/* A failed refetch keeps the previous data, which must not stay on
-          screen if access to the household was revoked. */}
-      {householdId !== undefined && summary && !error && (
+      {householdId !== undefined && summary && (
         <>
           <YearDetails
             key={`${householdId}-${year}`}
