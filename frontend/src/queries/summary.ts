@@ -8,6 +8,7 @@
 import { hashKey, useQuery } from '@tanstack/react-query';
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
+import { useAuth } from '@context/auth-context';
 import { ApiError, getSummary, getYearSummary } from '@services/summary';
 
 /** Signed out, no longer a member, or the household is gone: final answers. */
@@ -16,28 +17,30 @@ function isAccessLost(error: unknown): error is ApiError {
 }
 
 /**
- * Drops the cached summaries the user may no longer see: everything after a
- * 401, otherwise the household's. Without this, one could show while its own
- * request is pending.
- *
- * The refusal can arrive after moving to another period, so a summary on
- * screen is cleared and requested again. That skips `deniedKey`, whose request
- * is the one failing (useSummaryQuery hides its data), and any without data,
- * so that queries denied together can't keep resetting each other.
+ * Includes the user, as the cache outlives a sign-out: another account can't
+ * see these summaries, and a late 401 from an old session can't clear theirs.
  */
-function forgetSummaries(
-  client: QueryClient,
-  householdId: number,
-  deniedKey: QueryKey,
-  error: ApiError,
-) {
-  const queryKey = error.status === 401 ? ['summary'] : ['summary', householdId];
-  client.removeQueries({ queryKey, type: 'inactive' });
+function summaryKey(userId: number | undefined, ...rest: readonly unknown[]): QueryKey {
+  return ['summary', userId, ...rest];
+}
+
+/**
+ * Drops the summaries under `scope`, which the user may no longer see.
+ * Without this, one could show while its own request is pending.
+ *
+ * The refusal can arrive after moving to another period, so the one on screen
+ * is cleared and requested again, discarding any request made before the
+ * refusal. That skips `deniedKey`, whose request is the one failing
+ * (useSummaryQuery hides its data), and any that already failed, so that
+ * queries denied together can't keep resetting each other.
+ */
+function forgetSummaries(client: QueryClient, scope: QueryKey, deniedKey: QueryKey) {
+  client.removeQueries({ queryKey: scope, type: 'inactive' });
   void client.resetQueries({
-    queryKey,
+    queryKey: scope,
     type: 'active',
     predicate: query =>
-      query.state.data !== undefined && query.queryHash !== hashKey(deniedKey),
+      query.state.status !== 'error' && query.queryHash !== hashKey(deniedKey),
   });
 }
 
@@ -46,14 +49,20 @@ function useSummaryQuery<T>(
   period: { month: string } | { year: number },
   fetchSummary: (householdId: number) => Promise<T>,
 ) {
+  const userId = useAuth().user?.id;
+
   const { data, error, isLoading, isPaused } = useQuery({
-    queryKey: ['summary', householdId, period] as const,
+    queryKey: summaryKey(userId, householdId, period),
     queryFn: async ({ client, queryKey }) => {
-      const id = householdId as number;
       try {
-        return await fetchSummary(id);
+        return await fetchSummary(householdId as number);
       } catch (err) {
-        if (isAccessLost(err)) forgetSummaries(client, id, queryKey, err);
+        if (isAccessLost(err)) {
+          // A 401 is about the whole session, the others about the household.
+          const scope =
+            err.status === 401 ? summaryKey(userId) : summaryKey(userId, householdId);
+          forgetSummaries(client, scope, queryKey);
+        }
         throw err;
       }
     },
